@@ -1,5 +1,5 @@
 from contextvars import ContextVar
-from typing import Optional
+from typing import Literal, Optional
 from mcp.server.fastmcp import FastMCP
 
 from app.core.auth import get_user_by_token
@@ -101,11 +101,17 @@ def preview_order(token: Optional[str] = None) -> dict:
 def place_order(
     confirmation_id: str,
     high_value_confirmed: bool = False,
+    payment_method: Literal["voice_lite", "manual_confirm"] = "manual_confirm",
     token: Optional[str] = None,
 ) -> dict:
-    """Place an order using a valid, unexpired confirmation_id from preview_order. Orders above ₹2,000 require high_value_confirmed=True after a second user confirmation."""
+    """Place an order using a valid, unexpired confirmation_id from preview_order. Use payment_method='voice_lite' only when voice_pay_eligible is True (total <= ₹1,000 and sufficient wallet balance)."""
     user = _auth(token)
-    return svc.place_order(user=user, confirmation_id=confirmation_id, high_value_confirmed=high_value_confirmed)
+    return svc.place_order(
+        user=user,
+        confirmation_id=confirmation_id,
+        high_value_confirmed=high_value_confirmed,
+        payment_method=payment_method,
+    )
 
 
 @mcp.tool()

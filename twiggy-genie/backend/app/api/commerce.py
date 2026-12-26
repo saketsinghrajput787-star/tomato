@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Literal, Optional
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
@@ -20,6 +20,7 @@ class UpdateCartRequest(BaseModel):
 class PlaceOrderRequest(BaseModel):
     confirmation_id: str
     high_value_confirmed: bool = False
+    payment_method: Literal["voice_lite", "manual_confirm"] = "manual_confirm"
 
 
 @router.get("/restaurants")
@@ -68,6 +69,7 @@ def place(payload: PlaceOrderRequest, user: dict = Depends(get_current_user)):
         user=user,
         confirmation_id=payload.confirmation_id,
         high_value_confirmed=payload.high_value_confirmed,
+        payment_method=payload.payment_method,
     )
 
 

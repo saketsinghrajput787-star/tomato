@@ -1,6 +1,7 @@
 import json
-from typing import Annotated, Optional, TypedDict
+from typing import Annotated, Literal, Optional, TypedDict
 
+from groq import RateLimitError
 from langchain_core.messages import BaseMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
 from langchain_groq import ChatGroq
@@ -109,12 +110,17 @@ def build_agent_for_user(user: dict, token: Optional[str] = None):
         return _to_json(mcp_server.preview_order(token=user_token))
 
     @tool
-    def place_order(confirmation_id: str, high_value_confirmed: bool = False) -> str:
-        """Place the order using a valid, unexpired confirmation_id from preview_order. Orders above ₹2,000 require high_value_confirmed=True after explicit second user confirmation."""
+    def place_order(
+        confirmation_id: str,
+        high_value_confirmed: bool = False,
+        payment_method: Literal["voice_lite", "manual_confirm"] = "manual_confirm",
+    ) -> str:
+        """Place the order using a valid, unexpired confirmation_id from preview_order. Pass payment_method='voice_lite' ONLY when preview_order returned voice_pay_eligible=true (<= ₹1,000). Otherwise use 'manual_confirm'."""
         return _to_json(
             mcp_server.place_order(
                 confirmation_id=confirmation_id,
                 high_value_confirmed=high_value_confirmed,
+                payment_method=payment_method,
                 token=user_token,
             )
         )
@@ -141,9 +147,22 @@ def build_agent_for_user(user: dict, token: Optional[str] = None):
         api_key=settings.GROQ_API_KEY,
         model=settings.GROQ_MODEL,
         temperature=0.1,
-        max_retries=1,
-        request_timeout=18,
+        max_retries=0,
+        request_timeout=15,
     ).bind_tools(tools)
+
+    fallback_model = "openai/gpt-oss-20b" if settings.GROQ_MODEL != "openai/gpt-oss-20b" else None
+    fallback_llm = (
+        ChatGroq(
+            api_key=settings.GROQ_API_KEY,
+            model=fallback_model,
+            temperature=0.1,
+            max_retries=0,
+            request_timeout=15,
+        ).bind_tools(tools)
+        if fallback_model
+        else None
+    )
 
     system_prompt = f"""You are Genie, Twiggy's safe food-ordering assistant.
 
@@ -162,13 +181,21 @@ Rules:
 3. For ambiguous requests (e.g., "order food"), ask ONE concise clarifying question before adding anything.
 4. Keep replies brief and friendly (2-4 lines) — the UI already renders rich dish cards with prices, ETAs, and Add to Cart buttons.
 5. For multi-turn edits, inspect the cart and update/replace items accurately.
-6. ALWAYS call `preview_order`, show the summary + total, and WAIT for explicit "yes" before calling `place_order`. If `requires_high_value_reconfirm: true` (total > ₹2,000), explicitly ask the user to confirm again and pass `high_value_confirmed=True` only after that second confirmation.
+6. ALWAYS call `preview_order`, show the summary + total, and WAIT for explicit "yes" before calling `place_order`:
+   - If the user says "yes, pay by voice" / "confirm and pay" after a preview, call `place_order(..., payment_method="voice_lite")` ONLY if `preview_order` returned `voice_pay_eligible: true` (order ≤ ₹1,000 and sufficient wallet balance).
+   - If `voice_pay_eligible` is false (e.g., total > ₹1,000), do NOT call `place_order` with `voice_lite`; instead ask the user to click the on-screen Confirm Order button.
+   - If `requires_high_value_reconfirm: true` (total > ₹2,000), explicitly ask the user to confirm again on screen.
 7. Never fabricate dish IDs, prices, or confirmation IDs. Only use values returned by tools.
 """
 
     def agent_node(state: AgentState):
         msgs = [SystemMessage(content=system_prompt)] + _sanitize_messages(state["messages"])
-        response = llm.invoke(msgs)
+        try:
+            response = llm.invoke(msgs)
+        except RateLimitError:
+            if fallback_llm is None:
+                raise
+            response = fallback_llm.invoke(msgs)
         return {"messages": [response]}
 
     def should_continue(state: AgentState):

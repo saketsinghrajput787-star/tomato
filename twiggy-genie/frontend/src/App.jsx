@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import "./App.css";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "http://127.0.0.1:8000";
-const CHAT_TIMEOUT_MS = 20000;
+const CHAT_TIMEOUT_MS = 35000;
 
 const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"];
 const BIRYANI_CITIES = new Set(["Hyderabad", "Mumbai", "Chennai"]);
@@ -233,7 +233,8 @@ export default function App() {
   const [toolTrace, setToolTrace] = useState([]);
   const [traceOpen, setTraceOpen] = useState(false);
 
-  const [cart, setCart] = useState({ items: [], total_amount: 0 });
+  const [cart, setCart] = useState({ items: [], total_amount: 0, wallet_balance: 2000 });
+  const [walletBalance, setWalletBalance] = useState(2000);
   const [cartBusy, setCartBusy] = useState(false);
   const [cartError, setCartError] = useState("");
   const [addingDishId, setAddingDishId] = useState("");
@@ -354,7 +355,8 @@ export default function App() {
 
       setToken(data.token);
       setMessages([]);
-      setCart({ items: [], total_amount: 0 });
+      setCart({ items: [], total_amount: 0, wallet_balance: 2000 });
+      setWalletBalance(2000);
       setToolTrace([]);
       setAddedIds({});
       setSessionState("ready");
@@ -431,7 +433,15 @@ export default function App() {
     try {
       const apiMessages = nextMessages
         .filter((m) => !m.isError)
-        .map(({ role, content }) => ({ role, content }));
+        .map((m) => {
+          if (m.role === "assistant" && Array.isArray(m.dishes) && m.dishes.length > 0) {
+            const dishHints = m.dishes
+              .map((d) => `${d.name} [id=${d.id}, ₹${Number(d.price).toFixed(0)}]`)
+              .join("; ");
+            return { role: m.role, content: `${m.content}\n(Shown dishes: ${dishHints})` };
+          }
+          return { role: m.role, content: m.content };
+        });
 
       const res = await fetch(`${API_BASE}/api/chat`, {
         method: "POST",
@@ -470,20 +480,30 @@ export default function App() {
           content: replyText,
           dishes,
           matchInfo: data.match_info || null,
+          orderPreview: data.order_preview || null,
           toolsUsed: trace.length,
           timestamp: formatTime(),
         },
       ]);
       speakReply(replyText);
       setToolTrace(trace);
-      if (data.cart) setCart(data.cart);
+      if (data.cart) {
+        setCart(data.cart);
+        if (typeof data.cart.wallet_balance === "number") setWalletBalance(data.cart.wallet_balance);
+      }
       if (data.order_preview?.confirmation_id) {
         setHighValueAck(false);
         setOrderPreview(data.order_preview);
+        if (typeof data.order_preview.wallet_balance === "number") {
+          setWalletBalance(data.order_preview.wallet_balance);
+        }
       }
       if (data.placed_order?.id) {
         setPlacedOrder(data.placed_order);
         setOrderPreview(null);
+        if (typeof data.placed_order.wallet_balance === "number") {
+          setWalletBalance(data.placed_order.wallet_balance);
+        }
       }
     } catch (err) {
       const isTimeout = err instanceof DOMException && err.name === "AbortError";
@@ -619,6 +639,7 @@ export default function App() {
       }
       setHighValueAck(false);
       setOrderPreview(data);
+      if (typeof data.wallet_balance === "number") setWalletBalance(data.wallet_balance);
     } catch (err) {
       setCartError(err instanceof Error ? err.message : "Failed to preview order.");
     } finally {
@@ -626,9 +647,17 @@ export default function App() {
     }
   }
 
-  async function handleConfirmOrder() {
-    if (!token || orderBusy || !orderPreview?.confirmation_id) return;
-    if (orderPreview.requires_high_value_reconfirm && !highValueAck) return;
+  async function handleConfirmOrder(paymentMethod = "manual_confirm", previewOverride = null) {
+    const targetPreview = previewOverride || orderPreview;
+    if (!token || orderBusy || !targetPreview?.confirmation_id) return;
+    if (
+      paymentMethod === "manual_confirm" &&
+      targetPreview.requires_high_value_reconfirm &&
+      !highValueAck &&
+      !previewOverride
+    ) {
+      return;
+    }
     setOrderBusy(true);
     setCartError("");
     try {
@@ -639,8 +668,9 @@ export default function App() {
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          confirmation_id: orderPreview.confirmation_id,
-          high_value_confirmed: Boolean(orderPreview.requires_high_value_reconfirm && highValueAck),
+          confirmation_id: targetPreview.confirmation_id,
+          high_value_confirmed: Boolean(targetPreview.requires_high_value_reconfirm && highValueAck),
+          payment_method: paymentMethod,
         }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}: ${await extractError(res)}`);
@@ -651,7 +681,8 @@ export default function App() {
       }
       setPlacedOrder(data);
       setOrderPreview(null);
-      setCart({ items: [], total_amount: 0 });
+      if (typeof data.wallet_balance === "number") setWalletBalance(data.wallet_balance);
+      setCart({ items: [], total_amount: 0, wallet_balance: data.wallet_balance ?? walletBalance });
     } catch (err) {
       setCartError(err instanceof Error ? err.message : "Failed to place order.");
     } finally {
@@ -916,6 +947,44 @@ export default function App() {
                     </div>
                   </div>
 
+                  {/* Chat Confirmation Card */}
+                  {m.orderPreview?.confirmation_id && (
+                    <div className="chat-confirm-card">
+                      <div className="chat-confirm-top">
+                        <span
+                          className={`voice-badge ${m.orderPreview.voice_pay_eligible ? "eligible" : "manual"}`}
+                        >
+                          {m.orderPreview.voice_pay_eligible
+                            ? "⚡ Voice Pay Eligible (≤ ₹1,000)"
+                            : "🔒 Manual Confirm Required (> ₹1,000)"}
+                        </span>
+                        <strong>Total: ₹{Number(m.orderPreview.total_amount).toFixed(2)}</strong>
+                      </div>
+                      <div className="confirm-actions">
+                        {m.orderPreview.voice_pay_eligible && (
+                          <button
+                            type="button"
+                            className="btn-voice-pay"
+                            disabled={orderBusy}
+                            onClick={() => handleConfirmOrder("voice_lite", m.orderPreview)}
+                          >
+                            ⚡ Pay with Voice Lite
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn-cancel-confirm"
+                          onClick={() => {
+                            setHighValueAck(false);
+                            setOrderPreview(m.orderPreview);
+                          }}
+                        >
+                          Review & Confirm
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Rich Dish Cards */}
                   {Array.isArray(m.dishes) && m.dishes.length > 0 && (
                     <div className="dishes-block">
@@ -1041,7 +1110,7 @@ export default function App() {
             </form>
             <div className="composer-foot">
               <span>Connected to {API_BASE}</span>
-              <span>20s timeout · Always asks before placing order</span>
+              <span>35s timeout · Always asks before placing order</span>
             </div>
           </div>
         </section>
@@ -1067,6 +1136,11 @@ export default function App() {
                   Clear
                 </button>
               )}
+            </div>
+
+            <div className="wallet-pill" aria-label="Twiggy Lite Wallet balance">
+              <span>⚡ Twiggy Lite Wallet</span>
+              <strong>₹{Number(walletBalance).toFixed(0)}</strong>
             </div>
 
             {cartError && <div className="inline-error">{cartError}</div>}
@@ -1287,6 +1361,15 @@ export default function App() {
                 <span>Total Payable</span>
                 <span className="bill-total-val">₹{Number(orderPreview.total_amount).toFixed(2)}</span>
               </div>
+              <div style={{ marginTop: 8 }}>
+                <span
+                  className={`voice-badge ${orderPreview.voice_pay_eligible ? "eligible" : "manual"}`}
+                >
+                  {orderPreview.voice_pay_eligible
+                    ? "⚡ Voice Pay Eligible (≤ ₹1,000)"
+                    : "🔒 Manual Confirm Required (> ₹1,000)"}
+                </span>
+              </div>
             </div>
 
             <div className="modal-conf-id">confirmation_id: {orderPreview.confirmation_id}</div>
@@ -1317,13 +1400,23 @@ export default function App() {
               >
                 Cancel
               </button>
+              {orderPreview.voice_pay_eligible && (
+                <button
+                  type="button"
+                  className="btn-voice-pay"
+                  disabled={orderBusy}
+                  onClick={() => handleConfirmOrder("voice_lite")}
+                >
+                  {orderBusy ? "Paying…" : "⚡ Pay with Voice Lite"}
+                </button>
+              )}
               <button
                 type="button"
                 className="btn-confirm"
                 disabled={
                   orderBusy || (Boolean(orderPreview.requires_high_value_reconfirm) && !highValueAck)
                 }
-                onClick={handleConfirmOrder}
+                onClick={() => handleConfirmOrder("manual_confirm")}
               >
                 {orderBusy ? "Placing Order…" : "Confirm Order"}
               </button>

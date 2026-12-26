@@ -38,9 +38,13 @@ All critical safety checks are enforced in Python code — never just in prompts
   `Confirmed` (0–15s) → `Preparing` (15–45s) → `Out for Delivery` (45–90s) → `Delivered` (90s+).
 - **Natural Language Tracking**: Ask Genie `"where is my order?"` and it checks your latest order automatically via `get_order_status`.
 
-### 🎙️ Two-Way Browser Voice Ordering (Zero API Cost)
+### 🎙️ Two-Way Browser Voice Ordering & Voice Pay (Twiggy Lite)
 - **Voice Input (`SpeechRecognition` / `webkitSpeechRecognition`, `lang="en-IN"`)**: Mic button in the composer with pulsing red recording indicator, live transcript preview, and auto-send on completion (gracefully disabled if unsupported).
 - **Voice Output (`window.speechSynthesis`)**: Header **Voice On / Off** toggle that strips markdown/emojis and reads Genie's replies aloud using an Indian English (`en-IN`) voice when available, with a live **"Speaking…"** indicator + **Stop** button and instant cancellation on new input.
+- **Voice Pay (Twiggy Lite) — UPI Lite–style Guardrails**:
+  - Every user starts with a simulated **₹2,000 Twiggy Lite Wallet** balance.
+  - **Orders ≤ ₹1,000**: Marked `Voice Pay Eligible (≤ ₹1,000)` and can be confirmed hands-free via voice (`payment_method="voice_lite"`), deducting from the wallet balance after `preview_order` generates a valid `confirmation_id`.
+  - **Orders > ₹1,000**: Blocked from `voice_lite` in Python code (`Manual Confirm Required (> ₹1,000)`), requiring explicit on-screen confirmation (plus a second confirmation checkbox for orders `> ₹2,000`).
 
 ### 🎨 Modern Glassmorphism UI (`twiggy-genie/frontend`)
 - Dark glassmorphic UI with warm orange/amber accents (`#FF6B2B`), city/diet/allergen/budget pill controls, clickable quick-prompt chips, rich inline **Dish Cards** (veg/egg/non-veg marker, spice flame meter, ETA, rating, direct **+ Add to Cart**), **Live Cart** with `+ / −` steppers, collapsible **Tool Trace** drawer, and 20s request timeout with **Retry**.

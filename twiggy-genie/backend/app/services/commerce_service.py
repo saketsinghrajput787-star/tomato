@@ -1,6 +1,9 @@
 from datetime import datetime, timedelta, timezone
+import json
 import math
-from typing import Optional
+from pathlib import Path
+import threading
+from typing import Literal, Optional
 
 from app.core.config import settings
 from app.core.db import supabase
@@ -10,6 +13,49 @@ from app.services.guardrails import (
     requires_high_value_reconfirm,
     sanitize_restaurant,
 )
+
+DEFAULT_WALLET_BALANCE = 2000.0
+VOICE_PAY_LIMIT = 1000.0
+_WALLET_FILE = Path(__file__).resolve().parent.parent.parent / "data" / "wallets.json"
+_WALLET_LOCK = threading.Lock()
+
+
+def _load_wallets() -> dict[str, float]:
+    if not _WALLET_FILE.exists():
+        return {}
+    try:
+        data = json.loads(_WALLET_FILE.read_text(encoding="utf-8"))
+        return {str(k): float(v) for k, v in data.items()} if isinstance(data, dict) else {}
+    except (ValueError, OSError):
+        return {}
+
+
+def _save_wallets(wallets: dict[str, float]) -> None:
+    _WALLET_FILE.parent.mkdir(parents=True, exist_ok=True)
+    _WALLET_FILE.write_text(json.dumps(wallets, indent=2), encoding="utf-8")
+
+
+def get_wallet_balance(user: dict) -> float:
+    user_id = str(user["id"])
+    with _WALLET_LOCK:
+        wallets = _load_wallets()
+        if user_id not in wallets:
+            wallets[user_id] = DEFAULT_WALLET_BALANCE
+            _save_wallets(wallets)
+        return round(float(wallets[user_id]), 2)
+
+
+def deduct_wallet_balance(user: dict, amount: float) -> tuple[bool, float]:
+    user_id = str(user["id"])
+    with _WALLET_LOCK:
+        wallets = _load_wallets()
+        bal = float(wallets.get(user_id, DEFAULT_WALLET_BALANCE))
+        if bal < amount:
+            return False, round(bal, 2)
+        new_bal = round(bal - amount, 2)
+        wallets[user_id] = new_bal
+        _save_wallets(wallets)
+        return True, new_bal
 
 # Approximate city center coordinates for ETA calculation
 CITY_CENTERS = {
@@ -385,7 +431,12 @@ def get_cart(user: dict) -> dict:
                 "subtotal": round(subtotal, 2),
             }
         )
-    return {"cart_id": cart_id, "items": items, "total_amount": round(total, 2)}
+    return {
+        "cart_id": cart_id,
+        "items": items,
+        "total_amount": round(total, 2),
+        "wallet_balance": get_wallet_balance(user),
+    }
 
 
 def add_to_cart(user: dict, dish_id: str, quantity: int = 1) -> dict:
@@ -429,7 +480,12 @@ def update_cart_item(user: dict, dish_id: str, quantity: int) -> dict:
 def clear_cart(user: dict) -> dict:
     cart_id = get_or_create_cart_id(user["id"])
     supabase.table("cart_items").delete().eq("cart_id", cart_id).execute()
-    return {"cart_id": cart_id, "items": [], "total_amount": 0.0}
+    return {
+        "cart_id": cart_id,
+        "items": [],
+        "total_amount": 0.0,
+        "wallet_balance": get_wallet_balance(user),
+    }
 
 
 def preview_order(user: dict) -> dict:
@@ -452,23 +508,38 @@ def preview_order(user: dict) -> dict:
         .execute()
     )
     conf = res.data[0]
-    needs_reconfirm = requires_high_value_reconfirm(cart["total_amount"])
+    total = float(cart["total_amount"])
+    wallet_balance = get_wallet_balance(user)
+    needs_reconfirm = requires_high_value_reconfirm(total)
+    voice_pay_eligible = total <= VOICE_PAY_LIMIT and wallet_balance >= total
 
     return {
         "confirmation_id": conf["id"],
         "expires_at": expires_at,
         "items": cart["items"],
-        "total_amount": cart["total_amount"],
+        "total_amount": total,
+        "wallet_balance": wallet_balance,
+        "voice_pay_limit": VOICE_PAY_LIMIT,
+        "voice_pay_eligible": voice_pay_eligible,
         "requires_high_value_reconfirm": needs_reconfirm,
         "message": (
-            f"Order exceeds ₹2,000 (₹{cart['total_amount']}). Please ask the user to explicitly confirm again before calling place_order."
+            f"Order exceeds ₹2,000 (₹{total}). Please ask the user to explicitly confirm again on screen before calling place_order."
             if needs_reconfirm
-            else "Show this summary to the user and ask for confirmation before calling place_order."
+            else (
+                f"Voice Pay Eligible (≤ ₹{int(VOICE_PAY_LIMIT)}). Show this summary and ask the user to confirm or say 'yes, pay by voice'."
+                if voice_pay_eligible
+                else f"Manual on-screen confirmation required (order ₹{total} > ₹{int(VOICE_PAY_LIMIT)} Voice Pay limit or insufficient wallet balance)."
+            )
         ),
     }
 
 
-def place_order(user: dict, confirmation_id: str, high_value_confirmed: bool = False) -> dict:
+def place_order(
+    user: dict,
+    confirmation_id: str,
+    high_value_confirmed: bool = False,
+    payment_method: Literal["voice_lite", "manual_confirm"] = "manual_confirm",
+) -> dict:
     if not confirmation_id:
         return {"error": "Missing confirmation_id. Call preview_order first and get user confirmation."}
 
@@ -491,15 +562,43 @@ def place_order(user: dict, confirmation_id: str, high_value_confirmed: bool = F
     if datetime.now(timezone.utc) > expires_at:
         return {"error": "confirmation_id has expired. Call preview_order again."}
 
-    if requires_high_value_reconfirm(conf["total_amount"]) and not high_value_confirmed:
-        return {
-            "error": (
-                f"Order total ₹{conf['total_amount']} exceeds ₹2,000. "
-                "Explicit second confirmation is required (call place_order with high_value_confirmed=true after the user confirms again)."
-            ),
-            "requires_high_value_reconfirm": True,
-            "blocked_by_guardrail": True,
-        }
+    total = float(conf["total_amount"])
+    wallet_balance = get_wallet_balance(user)
+
+    if payment_method == "voice_lite":
+        if total > VOICE_PAY_LIMIT:
+            return {
+                "error": (
+                    f"Voice Pay (Twiggy Lite) is limited to ₹{int(VOICE_PAY_LIMIT)} or less "
+                    f"(your order is ₹{total:.2f}). Please complete manual on-screen confirmation."
+                ),
+                "blocked_by_guardrail": True,
+                "requires_manual_confirm": True,
+                "voice_pay_limit": VOICE_PAY_LIMIT,
+                "wallet_balance": wallet_balance,
+            }
+        ok_deduct, updated_balance = deduct_wallet_balance(user, total)
+        if not ok_deduct:
+            return {
+                "error": (
+                    f"Insufficient Twiggy Lite Wallet balance (₹{updated_balance:.2f} available, "
+                    f"₹{total:.2f} needed). Please use manual on-screen confirmation."
+                ),
+                "blocked_by_guardrail": True,
+                "requires_manual_confirm": True,
+                "wallet_balance": updated_balance,
+            }
+        wallet_balance = updated_balance
+    else:
+        if requires_high_value_reconfirm(total) and not high_value_confirmed:
+            return {
+                "error": (
+                    f"Order total ₹{total} exceeds ₹2,000. "
+                    "Explicit second confirmation is required (call place_order with high_value_confirmed=true after the user confirms again)."
+                ),
+                "requires_high_value_reconfirm": True,
+                "blocked_by_guardrail": True,
+            }
 
     # Mark confirmation as used
     supabase.table("confirmations").update({"used": True}).eq("id", confirmation_id).execute()
@@ -519,6 +618,8 @@ def place_order(user: dict, confirmation_id: str, high_value_confirmed: bool = F
     )
     order = order_res.data[0]
     order["status"] = "confirmed"
+    order["payment_method"] = payment_method
+    order["wallet_balance"] = wallet_balance
 
     # Clear user's cart
     clear_cart(user)
