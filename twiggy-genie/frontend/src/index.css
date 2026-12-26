@@ -1,53 +1,52 @@
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 
-  --bg-canvas: #090b10;
-  --bg-surface: rgba(20, 24, 34, 0.78);
-  --bg-glass: rgba(24, 29, 41, 0.68);
-  --bg-glass-strong: rgba(28, 34, 48, 0.88);
-  --bg-chip: rgba(255, 255, 255, 0.05);
-  --bg-chip-hover: rgba(255, 255, 255, 0.09);
-  --bg-input: rgba(12, 15, 22, 0.85);
-  --bg-code: #0b0f18;
+  --bg-canvas: #F8F9FA;
+  --bg-surface: #FFFFFF;
+  --bg-secondary: #F3F4F6;
+  --bg-chip: #F3F4F6;
+  --bg-chip-hover: #E5E7EB;
+  --bg-input: #F3F4F6;
+  --bg-code: #F8FAFC;
 
-  --border-subtle: rgba(255, 255, 255, 0.07);
-  --border-default: rgba(255, 255, 255, 0.13);
-  --border-strong: rgba(255, 255, 255, 0.22);
+  --border-subtle: #E5E7EB;
+  --border-default: #D1D5DB;
+  --border-strong: #9CA3AF;
 
-  --text-primary: #f8fafc;
-  --text-secondary: #cbd5e1;
-  --text-muted: #94a3b8;
+  --text-primary: #111827;
+  --text-secondary: #4B5563;
+  --text-muted: #6B7280;
 
-  /* Warm Swiggy-inspired Orange / Amber */
-  --brand: #ff6b2b;
-  --brand-light: #ff8c42;
-  --brand-deep: #e84e15;
-  --brand-amber: #fbbf24;
-  --brand-soft: rgba(255, 107, 43, 0.14);
-  --brand-border: rgba(255, 107, 43, 0.36);
-  --brand-glow: 0 8px 28px rgba(255, 107, 43, 0.26);
+  /* Matte Swiggy-inspired Orange */
+  --brand: #FC8019;
+  --brand-hover: #E56F10;
+  --brand-ink: #C2410C;
+  --brand-soft: #FFF7ED;
+  --brand-border: #FED7AA;
 
-  --veg: #22c55e;
-  --egg: #f59e0b;
-  --nonveg: #ef4444;
+  /* Semantic Food & Status Colors */
+  --veg: #15803D;
+  --egg: #D97706;
+  --nonveg: #B91C1C;
 
-  --success: #34d399;
-  --success-soft: rgba(52, 211, 153, 0.12);
-  --success-border: rgba(52, 211, 153, 0.32);
+  --success: #15803D;
+  --success-soft: #F0FDF4;
+  --success-border: #BBF7D0;
 
-  --danger: #fda4af;
-  --danger-strong: #fb7185;
-  --danger-soft: rgba(244, 63, 94, 0.12);
-  --danger-border: rgba(251, 113, 133, 0.32);
+  --danger: #B91C1C;
+  --danger-strong: #B91C1C;
+  --danger-soft: #FEF2F2;
+  --danger-border: #FECACA;
 
   --radius-xs: 8px;
-  --radius-sm: 12px;
-  --radius-md: 16px;
-  --radius-lg: 22px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
   --radius-pill: 999px;
 
-  --shadow-card: 0 8px 32px rgba(0, 0, 0, 0.28);
-  --shadow-soft: 0 4px 16px rgba(0, 0, 0, 0.2);
+  --shadow-sm: 0 1px 2px rgba(17, 24, 39, 0.05);
+  --shadow-card: 0 1px 3px rgba(17, 24, 39, 0.06), 0 1px 2px rgba(17, 24, 39, 0.04);
+  --shadow-modal: 0 20px 40px rgba(17, 24, 39, 0.16);
 
   --font-display: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
   --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
@@ -91,7 +90,7 @@ select {
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+  scrollbar-color: #CBD5E1 transparent;
 }
 
 *::-webkit-scrollbar {
@@ -104,12 +103,12 @@ select {
 }
 
 *::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
+  background: #CBD5E1;
   border-radius: 999px;
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.28);
+  background: #94A3B8;
 }
 
 :focus-visible {
