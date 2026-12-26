@@ -1,5 +1,6 @@
 import json
 import logging
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from groq import APIError, AuthenticationError
@@ -9,7 +10,9 @@ from pydantic import BaseModel
 from app.agent.graph import build_agent_for_user
 from app.core.auth import get_current_user
 from app.core.config import settings
+from app.core.db import supabase
 from app.services import commerce_service as svc
+from app.services.guardrails import normalize_diet
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["chat"])
@@ -22,8 +25,16 @@ class ChatMessage(BaseModel):
     content: str
 
 
+class ChatFilters(BaseModel):
+    city: Optional[str] = None
+    diet: Optional[str] = None
+    allergens: Optional[list[str]] = None
+    budget: Optional[float] = None
+
+
 class ChatRequest(BaseModel):
     messages: list[ChatMessage]
+    filters: Optional[ChatFilters] = None
 
 
 def _stringify_content(content: object) -> str:
@@ -74,7 +85,22 @@ def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
         )
 
     try:
-        agent = build_agent_for_user(user, token=user.get("token"))
+        effective_user = dict(user)
+        if payload.filters is not None:
+            updates = {}
+            if payload.filters.city and payload.filters.city.strip():
+                updates["city"] = payload.filters.city.strip()
+            if payload.filters.diet and payload.filters.diet.strip():
+                updates["diet"] = normalize_diet(payload.filters.diet)
+            if payload.filters.allergens is not None:
+                updates["allergens"] = [a.strip().lower() for a in payload.filters.allergens if a and a.strip()]
+            if payload.filters.budget is not None and payload.filters.budget > 0:
+                updates["budget"] = float(payload.filters.budget)
+            if updates:
+                effective_user.update(updates)
+                supabase.table("users").update(updates).eq("id", user["id"]).execute()
+
+        agent = build_agent_for_user(effective_user, token=effective_user.get("token"))
 
         lc_messages = []
         for m in payload.messages:

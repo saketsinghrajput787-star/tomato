@@ -44,8 +44,26 @@ def sanitize_restaurant(restaurant: dict) -> dict:
     }
 
 
+_DIET_ALIASES = {
+    "veg": "veg",
+    "vegetarian": "veg",
+    "jain": "jain",
+    "egg": "eggetarian",
+    "eggetarian": "eggetarian",
+    "nonveg": "nonveg",
+    "non-veg": "nonveg",
+    "non_veg": "nonveg",
+    "non veg": "nonveg",
+}
+
+
+def normalize_diet(user_diet: Optional[str]) -> str:
+    key = (user_diet or "nonveg").strip().lower()
+    return _DIET_ALIASES.get(key, "nonveg")
+
+
 def check_diet_compatibility(user_diet: str, dish: dict) -> Tuple[bool, str]:
-    diet = (user_diet or "nonveg").lower()
+    diet = normalize_diet(user_diet)
     veg_type = (dish.get("veg_type") or "").lower()
 
     allowed = ALLOWED_VEG_TYPES.get(diet, {"veg", "egg", "nonveg"})

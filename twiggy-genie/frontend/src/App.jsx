@@ -480,7 +480,18 @@ export default function App() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${overrideToken}`,
         },
-        body: JSON.stringify({ messages: apiMessages }),
+        body: JSON.stringify({
+          messages: apiMessages,
+          filters: {
+            city: profile.city,
+            diet: profile.diet,
+            allergens: profile.allergens
+              .split(",")
+              .map((a) => a.trim().toLowerCase())
+              .filter(Boolean),
+            budget: Number(profile.budget) || 400,
+          },
+        }),
         signal: controller.signal,
       });
 
@@ -716,14 +727,27 @@ export default function App() {
         setCartError(data.error);
         return;
       }
+      const newBalance =
+        typeof data.wallet_balance === "number" ? data.wallet_balance : walletBalance;
       setPlacedOrder(data);
       setOrderPreview(null);
       setUsedConfirmationIds((prev) => ({
         ...prev,
         [targetPreview.confirmation_id]: true,
       }));
-      if (typeof data.wallet_balance === "number") setWalletBalance(data.wallet_balance);
-      setCart({ items: [], total_amount: 0, wallet_balance: data.wallet_balance ?? walletBalance });
+      setWalletBalance(newBalance);
+      setCart({ items: [], total_amount: 0, wallet_balance: newBalance });
+
+      const confirmMsg = `Order confirmed! Your order ID is ${data.id}. Total paid: ₹${Number(data.total_amount).toFixed(0)}. Updated Twiggy Lite Wallet balance: ₹${Number(newBalance).toFixed(0)}. Enjoy your meal!`;
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          content: confirmMsg,
+          timestamp: formatTime(),
+        },
+      ]);
+      speakReply(confirmMsg);
     } catch (err) {
       setCartError(err instanceof Error ? err.message : "Failed to place order.");
     } finally {

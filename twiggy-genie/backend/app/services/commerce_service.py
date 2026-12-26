@@ -306,12 +306,13 @@ def search_dishes_with_fallback(
     """Search safe dishes and automatically relax filters while preserving spice intent & excluding desserts."""
     spicy_intent = _wants_spicy(query, min_spice)
     effective_min_spice = min_spice if min_spice is not None else (3 if spicy_intent else None)
+    effective_max_price = max_price if max_price is not None else user.get("budget")
     norm_query = _normalize_query(query)
 
     exact = search_dishes(
         user=user,
         query=norm_query,
-        max_price=max_price,
+        max_price=effective_max_price,
         min_spice=effective_min_spice,
         max_eta=max_eta,
         limit=limit,
