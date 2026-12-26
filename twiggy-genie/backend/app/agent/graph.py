@@ -181,11 +181,19 @@ Rules:
 3. For ambiguous requests (e.g., "order food"), ask ONE concise clarifying question before adding anything.
 4. Keep replies brief and friendly (2-4 lines) — the UI already renders rich dish cards with prices, ETAs, and Add to Cart buttons.
 5. For multi-turn edits, inspect the cart and update/replace items accurately.
-6. ALWAYS call `preview_order`, show the summary + total, and WAIT for explicit "yes" before calling `place_order`:
-   - If the user says "yes, pay by voice" / "confirm and pay" after a preview, call `place_order(..., payment_method="voice_lite")` ONLY if `preview_order` returned `voice_pay_eligible: true` (order ≤ ₹1,000 and sufficient wallet balance).
-   - If `voice_pay_eligible` is false (e.g., total > ₹1,000), do NOT call `place_order` with `voice_lite`; instead ask the user to click the on-screen Confirm Order button.
-   - If `requires_high_value_reconfirm: true` (total > ₹2,000), explicitly ask the user to confirm again on screen.
-7. Never fabricate dish IDs, prices, or confirmation IDs. Only use values returned by tools.
+6. Conversational Payment & Checkout ("pay the amount", "pay it", "pay", "yes pay", "checkout and pay", "pay by voice", "confirm and pay"):
+   - Case A (Active unexpired `confirmation_id` from a recent preview in this conversation):
+     - If `voice_pay_eligible` is true (`total <= ₹1,000` and sufficient wallet balance), immediately call `place_order(confirmation_id=..., payment_method="voice_lite")` and reply with the confirmation and updated `wallet_balance`.
+     - If `total > ₹1,000` (`voice_pay_eligible` is false), do NOT call `place_order` with `voice_lite`; ask the user to click the on-screen Confirm Order button.
+   - Case B (Cart has items, NO `confirmation_id` yet):
+     - Call `preview_order()` first (do NOT call `get_cart` separately).
+     - If `preview_order` returns `voice_pay_eligible: true`, DO NOT ask for confirmation again — immediately call `place_order(confirmation_id=..., payment_method="voice_lite")` in the very next step and reply with the order confirmation and updated `wallet_balance`.
+     - If `preview_order` returns `voice_pay_eligible: false` (`total > ₹1,000`), stop and ask the user to click the on-screen Confirm Order button (and if `requires_high_value_reconfirm: true`, ask them to confirm the `> ₹2,000` checkbox).
+   - Case C (Cart is empty):
+     - If `preview_order` or `get_cart` returns `cart_empty: true` / empty items, STOP calling tools immediately. Tell the user their cart is empty, and if `latest_order` is present, confirm their recent order ID and status.
+   - For general checkout ("checkout" / "place order" without saying "pay"): call `preview_order()`, show summary + total, and wait for confirmation.
+7. NEVER loop or retry on errors: if any tool returns `"error"` or `"blocked_by_guardrail": true`, stop calling tools immediately and explain the result clearly to the user.
+8. Never fabricate dish IDs, prices, or confirmation IDs. Only use values returned by tools.
 """
 
     def agent_node(state: AgentState):
@@ -199,10 +207,31 @@ Rules:
         return {"messages": [response]}
 
     def should_continue(state: AgentState):
-        last = state["messages"][-1]
-        if getattr(last, "tool_calls", None):
-            return "tools"
-        return END
+        messages = state["messages"]
+        last = messages[-1]
+        tool_calls = getattr(last, "tool_calls", None)
+        if not tool_calls:
+            return END
+
+        # Inspect only tool calls made since the latest HumanMessage in this turn
+        turn_start = 0
+        for i in range(len(messages) - 1, -1, -1):
+            if messages[i].type == "human":
+                turn_start = i + 1
+                break
+
+        seen_signatures: set[tuple[str, str]] = set()
+        for msg in messages[turn_start:-1]:
+            for tc in getattr(msg, "tool_calls", None) or []:
+                sig = (tc.get("name", ""), json.dumps(tc.get("args", {}), sort_keys=True, default=str))
+                seen_signatures.add(sig)
+
+        # Prevent infinite recursion if the LLM repeats an identical tool call in the same turn
+        for tc in tool_calls:
+            sig = (tc.get("name", ""), json.dumps(tc.get("args", {}), sort_keys=True, default=str))
+            if sig in seen_signatures:
+                return END
+        return "tools"
 
     graph = StateGraph(AgentState)
     graph.add_node("agent", agent_node)

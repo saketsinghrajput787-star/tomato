@@ -83,7 +83,7 @@ def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
             else:
                 lc_messages.append(AIMessage(content=m.content))
 
-        result = agent.invoke({"messages": lc_messages}, config={"recursion_limit": 8})
+        result = agent.invoke({"messages": lc_messages}, config={"recursion_limit": 16})
 
         tool_trace = []
         trace_by_call_id = {}

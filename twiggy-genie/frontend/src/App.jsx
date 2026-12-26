@@ -434,13 +434,25 @@ export default function App() {
       const apiMessages = nextMessages
         .filter((m) => !m.isError)
         .map((m) => {
-          if (m.role === "assistant" && Array.isArray(m.dishes) && m.dishes.length > 0) {
+          if (m.role !== "assistant") {
+            return { role: m.role, content: m.content };
+          }
+          const extras = [];
+          if (Array.isArray(m.dishes) && m.dishes.length > 0) {
             const dishHints = m.dishes
               .map((d) => `${d.name} [id=${d.id}, ₹${Number(d.price).toFixed(0)}]`)
               .join("; ");
-            return { role: m.role, content: `${m.content}\n(Shown dishes: ${dishHints})` };
+            extras.push(`(Shown dishes: ${dishHints})`);
           }
-          return { role: m.role, content: m.content };
+          if (m.orderPreview?.confirmation_id) {
+            extras.push(
+              `(Order preview: confirmation_id=${m.orderPreview.confirmation_id}, total=₹${Number(m.orderPreview.total_amount).toFixed(2)}, voice_pay_eligible=${Boolean(m.orderPreview.voice_pay_eligible)})`
+            );
+          }
+          return {
+            role: m.role,
+            content: extras.length ? `${m.content}\n${extras.join("\n")}` : m.content,
+          };
         });
 
       const res = await fetch(`${API_BASE}/api/chat`, {

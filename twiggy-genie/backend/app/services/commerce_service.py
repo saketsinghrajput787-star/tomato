@@ -491,7 +491,18 @@ def clear_cart(user: dict) -> dict:
 def preview_order(user: dict) -> dict:
     cart = get_cart(user)
     if not cart["items"]:
-        return {"error": "Your cart is empty. Add items before previewing an order."}
+        latest = get_order_status(user)
+        if isinstance(latest, dict) and latest.get("id"):
+            return {
+                "error": "Your cart is empty because your recent order has already been placed.",
+                "cart_empty": True,
+                "latest_order": {
+                    "id": latest["id"],
+                    "status": latest["status"],
+                    "total_amount": latest["total_amount"],
+                },
+            }
+        return {"error": "Your cart is empty. Add items before previewing an order.", "cart_empty": True}
 
     expires_at = (datetime.now(timezone.utc) + timedelta(seconds=settings.CONFIRMATION_TTL_SECONDS)).isoformat()
     res = (
@@ -526,7 +537,7 @@ def preview_order(user: dict) -> dict:
             f"Order exceeds ₹2,000 (₹{total}). Please ask the user to explicitly confirm again on screen before calling place_order."
             if needs_reconfirm
             else (
-                f"Voice Pay Eligible (≤ ₹{int(VOICE_PAY_LIMIT)}). Show this summary and ask the user to confirm or say 'yes, pay by voice'."
+                f"Voice Pay Eligible (≤ ₹{int(VOICE_PAY_LIMIT)}). If the user already asked to pay, call place_order(confirmation_id=..., payment_method='voice_lite') immediately; otherwise show this summary and ask them to confirm."
                 if voice_pay_eligible
                 else f"Manual on-screen confirmation required (order ₹{total} > ₹{int(VOICE_PAY_LIMIT)} Voice Pay limit or insufficient wallet balance)."
             )
