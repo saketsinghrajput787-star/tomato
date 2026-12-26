@@ -241,6 +241,7 @@ export default function App() {
   const [addedIds, setAddedIds] = useState({});
 
   const [orderPreview, setOrderPreview] = useState(null);
+  const [usedConfirmationIds, setUsedConfirmationIds] = useState({});
   const [highValueAck, setHighValueAck] = useState(false);
   const [placedOrder, setPlacedOrder] = useState(null);
   const [orderBusy, setOrderBusy] = useState(false);
@@ -357,6 +358,7 @@ export default function App() {
       setMessages([]);
       setCart({ items: [], total_amount: 0, wallet_balance: 2000 });
       setWalletBalance(2000);
+      setUsedConfirmationIds({});
       setToolTrace([]);
       setAddedIds({});
       setSessionState("ready");
@@ -513,6 +515,12 @@ export default function App() {
       if (data.placed_order?.id) {
         setPlacedOrder(data.placed_order);
         setOrderPreview(null);
+        if (data.placed_order.confirmation_id) {
+          setUsedConfirmationIds((prev) => ({
+            ...prev,
+            [data.placed_order.confirmation_id]: true,
+          }));
+        }
         if (typeof data.placed_order.wallet_balance === "number") {
           setWalletBalance(data.placed_order.wallet_balance);
         }
@@ -693,6 +701,10 @@ export default function App() {
       }
       setPlacedOrder(data);
       setOrderPreview(null);
+      setUsedConfirmationIds((prev) => ({
+        ...prev,
+        [targetPreview.confirmation_id]: true,
+      }));
       if (typeof data.wallet_balance === "number") setWalletBalance(data.wallet_balance);
       setCart({ items: [], total_amount: 0, wallet_balance: data.wallet_balance ?? walletBalance });
     } catch (err) {
@@ -959,43 +971,45 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Chat Confirmation Card */}
-                  {m.orderPreview?.confirmation_id && (
-                    <div className="chat-confirm-card">
-                      <div className="chat-confirm-top">
-                        <span
-                          className={`voice-badge ${m.orderPreview.voice_pay_eligible ? "eligible" : "manual"}`}
-                        >
-                          {m.orderPreview.voice_pay_eligible
-                            ? "⚡ Voice Pay Eligible (≤ ₹1,000)"
-                            : "🔒 Manual Confirm Required (> ₹1,000)"}
-                        </span>
-                        <strong>Total: ₹{Number(m.orderPreview.total_amount).toFixed(2)}</strong>
-                      </div>
-                      <div className="confirm-actions">
-                        {m.orderPreview.voice_pay_eligible && (
+                  {/* Chat Confirmation Card (hidden/completed once confirmation_id is used or cart is empty) */}
+                  {m.orderPreview?.confirmation_id &&
+                    !usedConfirmationIds[m.orderPreview.confirmation_id] &&
+                    cart.items.length > 0 && (
+                      <div className="chat-confirm-card">
+                        <div className="chat-confirm-top">
+                          <span
+                            className={`voice-badge ${m.orderPreview.voice_pay_eligible ? "eligible" : "manual"}`}
+                          >
+                            {m.orderPreview.voice_pay_eligible
+                              ? "⚡ Voice Pay Eligible (≤ ₹1,000)"
+                              : "🔒 Manual Confirm Required (> ₹1,000)"}
+                          </span>
+                          <strong>Total: ₹{Number(m.orderPreview.total_amount).toFixed(2)}</strong>
+                        </div>
+                        <div className="confirm-actions">
+                          {m.orderPreview.voice_pay_eligible && (
+                            <button
+                              type="button"
+                              className="btn-voice-pay"
+                              disabled={orderBusy}
+                              onClick={() => handleConfirmOrder("voice_lite", m.orderPreview)}
+                            >
+                              ⚡ Pay with Voice Lite
+                            </button>
+                          )}
                           <button
                             type="button"
-                            className="btn-voice-pay"
-                            disabled={orderBusy}
-                            onClick={() => handleConfirmOrder("voice_lite", m.orderPreview)}
+                            className="btn-cancel-confirm"
+                            onClick={() => {
+                              setHighValueAck(false);
+                              setOrderPreview(m.orderPreview);
+                            }}
                           >
-                            ⚡ Pay with Voice Lite
+                            Review & Confirm
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn-cancel-confirm"
-                          onClick={() => {
-                            setHighValueAck(false);
-                            setOrderPreview(m.orderPreview);
-                          }}
-                        >
-                          Review & Confirm
-                        </button>
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    )}
 
                   {/* Rich Dish Cards */}
                   {Array.isArray(m.dishes) && m.dishes.length > 0 && (

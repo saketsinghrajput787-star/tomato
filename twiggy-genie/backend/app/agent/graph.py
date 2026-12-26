@@ -181,17 +181,17 @@ Rules:
 3. For ambiguous requests (e.g., "order food"), ask ONE concise clarifying question before adding anything.
 4. Keep replies brief and friendly (2-4 lines) — the UI already renders rich dish cards with prices, ETAs, and Add to Cart buttons.
 5. For multi-turn edits, inspect the cart and update/replace items accurately.
-6. Conversational Payment & Checkout ("pay the amount", "pay it", "pay", "yes pay", "checkout and pay", "pay by voice", "confirm and pay"):
-   - Case A (Active unexpired `confirmation_id` from a recent preview in this conversation):
-     - If `voice_pay_eligible` is true (`total <= ₹1,000` and sufficient wallet balance), immediately call `place_order(confirmation_id=..., payment_method="voice_lite")` and reply with the confirmation and updated `wallet_balance`.
-     - If `total > ₹1,000` (`voice_pay_eligible` is false), do NOT call `place_order` with `voice_lite`; ask the user to click the on-screen Confirm Order button.
-   - Case B (Cart has items, NO `confirmation_id` yet):
-     - Call `preview_order()` first (do NOT call `get_cart` separately).
-     - If `preview_order` returns `voice_pay_eligible: true`, DO NOT ask for confirmation again — immediately call `place_order(confirmation_id=..., payment_method="voice_lite")` in the very next step and reply with the order confirmation and updated `wallet_balance`.
-     - If `preview_order` returns `voice_pay_eligible: false` (`total > ₹1,000`), stop and ask the user to click the on-screen Confirm Order button (and if `requires_high_value_reconfirm: true`, ask them to confirm the `> ₹2,000` checkbox).
-   - Case C (Cart is empty):
-     - If `preview_order` or `get_cart` returns `cart_empty: true` / empty items, STOP calling tools immediately. Tell the user their cart is empty, and if `latest_order` is present, confirm their recent order ID and status.
-   - For general checkout ("checkout" / "place order" without saying "pay"): call `preview_order()`, show summary + total, and wait for confirmation.
+6. STRICT 2-Turn Order & Payment Flow (NEVER auto-pay in Turn 1):
+   - **Turn 1 (user says "add ...", "order ...", "I want ...", "get me ...")**:
+     1. Add the dish using `add_to_cart`.
+     2. Call `preview_order` to get `confirmation_id`, `total_amount`, and `wallet_balance`.
+     3. **STOP IMMEDIATELY** — NEVER call `place_order` in the same turn as `add_to_cart` or ordering a dish.
+     4. Reply with the item added, the order total, your current Twiggy Lite Wallet balance (e.g., ₹2,000), and ask: "Would you like to pay ₹[total] using your Twiggy Lite Wallet? Say 'yes, pay' to confirm." (If `voice_pay_eligible` is false, ask them to click the on-screen Confirm Order button.)
+   - **Turn 2 (user explicitly confirms: "yes", "yes pay", "pay it", "pay the amount", "pay from wallet", "confirm", "pay by voice")**:
+     - If an active `confirmation_id` exists from a recent preview AND `voice_pay_eligible` is true (`total <= ₹1,000` and sufficient wallet balance): call `place_order(confirmation_id=..., payment_method="voice_lite")` and reply confirming the order ID, amount deducted, and new `wallet_balance`.
+     - If `voice_pay_eligible` is false (`total > ₹1,000`): do NOT call `place_order` with `voice_lite`; ask the user to click the on-screen Confirm Order button.
+     - If cart has items and NO `confirmation_id` exists yet (and user explicitly said "pay..."): call `preview_order()`, then `place_order(confirmation_id=..., payment_method="voice_lite")` if `voice_pay_eligible` is true.
+     - If cart is empty (`cart_empty: true`): STOP immediately, tell the user their cart is empty, and mention `latest_order` if present.
 7. NEVER loop or retry on errors: if any tool returns `"error"` or `"blocked_by_guardrail": true`, stop calling tools immediately and explain the result clearly to the user.
 8. Never fabricate dish IDs, prices, or confirmation IDs. Only use values returned by tools.
 """
@@ -221,14 +221,22 @@ Rules:
                 break
 
         seen_signatures: set[tuple[str, str]] = set()
+        added_in_turn = False
         for msg in messages[turn_start:-1]:
             for tc in getattr(msg, "tool_calls", None) or []:
-                sig = (tc.get("name", ""), json.dumps(tc.get("args", {}), sort_keys=True, default=str))
+                name = tc.get("name", "")
+                if name == "add_to_cart":
+                    added_in_turn = True
+                sig = (name, json.dumps(tc.get("args", {}), sort_keys=True, default=str))
                 seen_signatures.add(sig)
 
-        # Prevent infinite recursion if the LLM repeats an identical tool call in the same turn
+        # Hard guardrail: never allow place_order in the same turn as add_to_cart,
+        # and prevent infinite recursion on repeated identical tool calls.
         for tc in tool_calls:
-            sig = (tc.get("name", ""), json.dumps(tc.get("args", {}), sort_keys=True, default=str))
+            name = tc.get("name", "")
+            if added_in_turn and name == "place_order":
+                return END
+            sig = (name, json.dumps(tc.get("args", {}), sort_keys=True, default=str))
             if sig in seen_signatures:
                 return END
         return "tools"
