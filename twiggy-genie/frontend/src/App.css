@@ -1575,6 +1575,64 @@
   cursor: not-allowed;
 }
 
+.modal-mic-btn {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-default);
+  background: var(--bg-chip);
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.modal-mic-btn:hover:not(:disabled) {
+  background: var(--bg-chip-hover);
+  color: var(--text-primary);
+}
+
+.modal-mic-btn.listening {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: rgba(239, 68, 68, 0.72);
+  color: #fca5a5;
+  animation: micPulse 1.2s ease-in-out infinite;
+}
+
+.modal-mic-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.modal-voice-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: var(--radius-xs);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.modal-voice-status.listening {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #fecaca;
+}
+
+.modal-voice-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ef4444;
+  flex-shrink: 0;
+  animation: pulse 1s ease-in-out infinite;
+}
+
 /* Compact Collapsible Tool Trace Drawer */
 .trace-drawer {
   border-radius: var(--radius-md);

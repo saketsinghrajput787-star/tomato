@@ -249,10 +249,13 @@ export default function App() {
   const [listening, setListening] = useState(false);
   const [voiceReply, setVoiceReply] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [modalListening, setModalListening] = useState(false);
+  const [modalVoiceFeedback, setModalVoiceFeedback] = useState("");
 
   const feedEndRef = useRef(null);
   const abortRef = useRef(null);
   const recognitionRef = useRef(null);
+  const modalRecRef = useRef(null);
 
   const speechRecCtor =
     typeof window !== "undefined"
@@ -313,16 +316,29 @@ export default function App() {
     return () => clearInterval(intervalId);
   }, [placedOrder?.id, placedOrder?.status, token]);
 
-  // Close Order Preview Modal on Escape
+  function closeOrderModal() {
+    modalRecRef.current?.abort();
+    setModalListening(false);
+    setModalVoiceFeedback("");
+    setOrderPreview(null);
+  }
+
+  // Close Order Preview Modal on Escape & cleanup modal voice recognition
   useEffect(() => {
-    if (!orderPreview) return;
+    if (!orderPreview) {
+      modalRecRef.current?.abort();
+      return;
+    }
     const onKeyDown = (e) => {
       if (e.key === "Escape" && !orderBusy) {
-        setOrderPreview(null);
+        closeOrderModal();
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      modalRecRef.current?.abort();
+    };
   }, [orderPreview, orderBusy]);
 
   async function initSession(customProfile = profile, pendingPrompt = null) {
@@ -409,6 +425,7 @@ export default function App() {
       cancelled = true;
       abortRef.current?.abort();
       recognitionRef.current?.abort();
+      modalRecRef.current?.abort();
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
@@ -773,6 +790,67 @@ export default function App() {
       if (!next) stopSpeaking();
       return next;
     });
+  }
+
+  function toggleModalMic() {
+    if (!speechRecCtor || !orderPreview?.voice_pay_eligible || orderBusy) return;
+
+    if (modalListening && modalRecRef.current) {
+      modalRecRef.current.stop();
+      setModalListening(false);
+      return;
+    }
+
+    stopSpeaking();
+    setModalVoiceFeedback("");
+    const recognition = new speechRecCtor();
+    recognition.lang = "en-IN";
+    recognition.interimResults = true;
+    recognition.continuous = false;
+    recognition.maxAlternatives = 1;
+    modalRecRef.current = recognition;
+
+    let finalTranscript = "";
+
+    recognition.onstart = () => setModalListening(true);
+    recognition.onresult = (event) => {
+      let interim = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const piece = event.results[i][0]?.transcript || "";
+        if (event.results[i].isFinal) {
+          finalTranscript += piece;
+        } else {
+          interim += piece;
+        }
+      }
+      if (interim.trim() && !finalTranscript.trim()) {
+        setModalVoiceFeedback(`Hearing: "${interim.trim()}"`);
+      }
+      const spoken = finalTranscript.trim();
+      if (spoken) {
+        recognition.stop();
+        setModalListening(false);
+        const low = spoken.toLowerCase();
+        if (low.includes("cancel") || /\b(no|nope|stop|close)\b/.test(low)) {
+          closeOrderModal();
+          return;
+        }
+        if (/\b(pay|payment|yes|confirm|place order|proceed)\b/.test(low)) {
+          setModalVoiceFeedback(`Confirmed: "${spoken}" — paying with Voice Lite…`);
+          handleConfirmOrder("voice_lite");
+          return;
+        }
+        setModalVoiceFeedback(`Heard "${spoken}" — say "yes, pay" or click Pay with Voice Lite.`);
+      }
+    };
+    recognition.onerror = () => setModalListening(false);
+    recognition.onend = () => setModalListening(false);
+
+    try {
+      recognition.start();
+    } catch {
+      setModalListening(false);
+    }
   }
 
   const cartItemCount = cart.items.reduce((sum, item) => sum + (item.quantity || 0), 0);
@@ -1349,7 +1427,7 @@ export default function App() {
           aria-modal="true"
           aria-labelledby="order-modal-title"
           onClick={(e) => {
-            if (e.target === e.currentTarget && !orderBusy) setOrderPreview(null);
+            if (e.target === e.currentTarget && !orderBusy) closeOrderModal();
           }}
         >
           <div className="modal-card">
@@ -1365,7 +1443,7 @@ export default function App() {
                 className="modal-close"
                 aria-label="Close modal"
                 disabled={orderBusy}
-                onClick={() => setOrderPreview(null)}
+                onClick={closeOrderModal}
               >
                 ✕
               </button>
@@ -1417,24 +1495,54 @@ export default function App() {
               </div>
             )}
 
+            {(modalListening || modalVoiceFeedback) && (
+              <div className={`modal-voice-status ${modalListening ? "listening" : ""}`} role="status">
+                {modalListening && <span className="modal-voice-dot" aria-hidden="true" />}
+                <span>
+                  {modalListening
+                    ? modalVoiceFeedback || "Listening… say 'do the payment' or 'yes, pay'"
+                    : modalVoiceFeedback}
+                </span>
+              </div>
+            )}
+
             <div className="confirm-actions">
               <button
                 type="button"
                 className="btn-cancel-confirm"
                 disabled={orderBusy}
-                onClick={() => setOrderPreview(null)}
+                onClick={closeOrderModal}
               >
                 Cancel
               </button>
               {orderPreview.voice_pay_eligible && (
-                <button
-                  type="button"
-                  className="btn-voice-pay"
-                  disabled={orderBusy}
-                  onClick={() => handleConfirmOrder("voice_lite")}
-                >
-                  {orderBusy ? "Paying…" : "⚡ Pay with Voice Lite"}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="btn-voice-pay"
+                    disabled={orderBusy}
+                    onClick={() => handleConfirmOrder("voice_lite")}
+                  >
+                    {orderBusy ? "Paying…" : "⚡ Pay with Voice Lite"}
+                  </button>
+                  <button
+                    type="button"
+                    className={`modal-mic-btn ${modalListening ? "listening" : ""}`}
+                    disabled={!speechRecSupported || orderBusy}
+                    aria-label={modalListening ? "Stop voice confirmation" : "Confirm payment by voice"}
+                    aria-pressed={modalListening}
+                    title={
+                      !speechRecSupported
+                        ? "Voice input not supported in this browser"
+                        : modalListening
+                          ? "Listening… click to stop"
+                          : "Speak to confirm Voice Lite payment (en-IN)"
+                    }
+                    onClick={toggleModalMic}
+                  >
+                    <MicIcon />
+                  </button>
+                </>
               )}
               <button
                 type="button"
