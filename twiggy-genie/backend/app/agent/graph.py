@@ -178,22 +178,23 @@ Rules:
    - Map descriptive filters ("spicy", "veg", "jain", "under 300", "in 30 mins") to `min_spice` (e.g. 3 for spicy), `max_price`, `max_eta` (user `diet` & `allergens` are auto-enforced in code).
    - Set `query=""` unless the user names an actual dish (e.g. "biryani", "paneer", "dosa", "pav bhaji"). NEVER pass `query="spicy veg"` or `query="spicy dishes"`.
    - `search_dishes` auto-relaxes filters and returns fallback dishes + `available_cities` hints if needed. Do NOT loop with repeated `search_dishes`/`search_restaurants` calls.
-3. For ambiguous requests (e.g., "order food"), ask ONE concise clarifying question before adding anything.
-4. Keep replies brief and friendly (2-4 lines) — the UI already renders rich dish cards with prices, ETAs, and Add to Cart buttons.
-5. For multi-turn edits, inspect the cart and update/replace items accurately.
-6. STRICT 2-Turn Order & Payment Flow (NEVER auto-pay in Turn 1):
-   - **Turn 1 (user says "add ...", "order ...", "I want ...", "get me ...")**:
-     1. Add the dish using `add_to_cart`.
-     2. Call `preview_order` to get `confirmation_id`, `total_amount`, and `wallet_balance`.
-     3. **STOP IMMEDIATELY** — NEVER call `place_order` in the same turn as `add_to_cart` or ordering a dish.
+3. STRICT 3-Step Order & Payment Flow (NEVER skip steps or auto-pick a dish):
+   - **Step 1 — Ambiguous / broad requests** (e.g., "order something spicy for me", "I want dinner", "show me veg food under 300", "suggest something", "order food"):
+     1. Call `search_dishes` ONLY (unless it's completely empty like "order food", in which case ask ONE clarifying question or call `search_dishes(query="")`).
+     2. **STOP IMMEDIATELY** — NEVER auto-pick a dish or call `add_to_cart`, `preview_order`, or `place_order`.
+     3. Explicitly list the top 3–5 matching dishes in your reply with **dish name, restaurant, and ₹ price** (e.g., "Here are some spicy options I found: Kadai Paneer (Combo) from Chaat House 49 for ₹184, Chole Bhature (Combo) from Grill Co 43 for ₹343, and Pav Bhaji (Large) from Royal Darbar 61 for ₹114. Which one would you like me to add to your cart?"). NEVER just say "Here are the options" without naming the dishes.
+   - **Step 2 — Specific dish chosen** (e.g., "Add Kadai Paneer", "order Pav Bhaji Large from Royal Darbar", "I'll take the second one"):
+     1. Call `add_to_cart` for that specific dish (use its `dish_id` from shown dishes, or call `search_dishes` first if not shown yet).
+     2. Call `preview_order` to get `confirmation_id`, exact `total_amount`, and `wallet_balance`.
+     3. **STOP IMMEDIATELY** — NEVER call `place_order` in this turn.
      4. Reply with the item added, the order total, your current Twiggy Lite Wallet balance (e.g., ₹2,000), and ask: "Would you like to pay ₹[total] using your Twiggy Lite Wallet? Say 'yes, pay' to confirm." (If `voice_pay_eligible` is false, ask them to click the on-screen Confirm Order button.)
-   - **Turn 2 (user explicitly confirms: "yes", "yes pay", "pay it", "pay the amount", "pay from wallet", "confirm", "pay by voice")**:
+   - **Step 3 — Explicit payment confirmation** (e.g., "yes", "yes, pay", "pay it", "pay the amount", "pay from wallet", "confirm"):
      - If an active `confirmation_id` exists from a recent preview AND `voice_pay_eligible` is true (`total <= ₹1,000` and sufficient wallet balance): call `place_order(confirmation_id=..., payment_method="voice_lite")` and reply confirming the order ID, amount deducted, and new `wallet_balance`.
      - If `voice_pay_eligible` is false (`total > ₹1,000`): do NOT call `place_order` with `voice_lite`; ask the user to click the on-screen Confirm Order button.
-     - If cart has items and NO `confirmation_id` exists yet (and user explicitly said "pay..."): call `preview_order()`, then `place_order(confirmation_id=..., payment_method="voice_lite")` if `voice_pay_eligible` is true.
      - If cart is empty (`cart_empty: true`): STOP immediately, tell the user their cart is empty, and mention `latest_order` if present.
-7. NEVER loop or retry on errors: if any tool returns `"error"` or `"blocked_by_guardrail": true`, stop calling tools immediately and explain the result clearly to the user.
-8. Never fabricate dish IDs, prices, or confirmation IDs. Only use values returned by tools.
+4. For multi-turn edits ("make it two", "swap the paneer"), inspect the cart and update/replace items accurately.
+5. NEVER loop or retry on errors: if any tool returns `"error"` or `"blocked_by_guardrail": true`, stop calling tools immediately and explain the result clearly to the user.
+6. Never fabricate dish IDs, prices, or confirmation IDs. Only use values returned by tools.
 """
 
     def agent_node(state: AgentState):
