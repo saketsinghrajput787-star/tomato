@@ -26,7 +26,7 @@
 - **Twiggy Lite Wallet & Live Order Tracker**:
   - `₹2,000` default wallet balance per authenticated user (`backend/app/services/commerce_service.py`).
   - **₹1,000 Voice Pay Limit**: Orders `≤ ₹1,000` are `Voice Pay Eligible` (`payment_method="voice_lite"`). Orders `> ₹1,000` are blocked from `voice_lite` in Python code and require manual on-screen confirmation (`> ₹2,000` requires an explicit second confirmation checkbox).
-  - **4-Step Order Status Tracker**: Polls `GET /api/orders/{order_id}` every 5 seconds and progresses automatically based on elapsed time: `Confirmed` (0–15s) → `Preparing` (15–45s) → `Out for Delivery` (45–90s) → `Delivered` (90s+).
+  - **5-Stage Order Status Tracker**: Polls `GET /api/orders/{order_id}` every 5 seconds and progresses automatically based on elapsed time: `Placed` (0–5s) → `Accepted` (5–15s) → `Preparing` (15–45s) → `Out for Delivery` (45–90s) → `Delivered` (90s+).
 - **Google Auth (Supabase)** (`src/lib/supabase.ts`, `backend/app/core/auth.py`):
   - Warm cream (`#FAF7F2`) light-theme Login Gate with seamless SVG food doodles and a 2×2 feature grid.
   - Validates Supabase JWTs via `supabase.auth.get_user(token)` and provisions isolated per-user `users`, `carts`, and wallet balances (while keeping `twg_` tokens from `POST /api/eval/token` intact for automated evals).
@@ -146,7 +146,47 @@ Open **http://localhost:5173/** in your browser.
 
 ---
 
+## MCP Server Connection (M3)
+
+The FastMCP server (`backend/app/mcp/server.py`) is mounted at `/mcp` over **Streamable HTTP** (`stateless_http=True`) and exposes 10 typed tools (`search_restaurants`, `get_menu`, `search_dishes`, `get_cart`, `add_to_cart`, `update_cart_item`, `clear_cart`, `preview_order`, `place_order`, `get_order_status`) authenticated per user via `Authorization: Bearer <token>`.
+
+- **MCP Inspector**:
+  ```powershell
+  npx @modelcontextprotocol/inspector http://127.0.0.1:8000/mcp
+  ```
+  Set Transport to **Streamable HTTP** and add header `Authorization: Bearer <token>` (obtained from `POST /api/eval/token` or your Supabase session).
+- **Cursor / Claude Desktop (`mcp.json`)**:
+  ```json
+  {
+    "mcpServers": {
+      "twiggy-genie": {
+        "url": "http://127.0.0.1:8000/mcp",
+        "headers": {
+          "Authorization": "Bearer <YOUR_BEARER_TOKEN>"
+        }
+      }
+    }
+  }
+  ```
+  *(For production, replace `http://127.0.0.1:8000/mcp` with `https://tomato-hers.onrender.com/mcp`.)*
+
+---
+
 ## Evaluation & Cache Verification
+
+### Evaluation Results (M6 — 25 Intents)
+
+Measured end-to-end against `twiggy-genie/backend/data/twiggy_genie_v1/intents.json` (first 25 intents) using `scripts/eval_runner.py`:
+
+| Metric | Measured Result |
+|---|---|
+| **Intents Run** | `25` |
+| **Task Success Rate** | `25 / 25 (100.0%)` |
+| **HTTP / Runtime Errors** | `0` |
+| **Constraint Violations** | `0` |
+| **Avg Tool Calls / Intent** | `0.92` |
+| **Avg Latency / Intent** | `5.57s` |
+| **Estimated LLM Cost** | `$0.00` (Groq free tier) |
 
 ### Run Automated Agent Evals
 With the backend running at `http://127.0.0.1:8000`:

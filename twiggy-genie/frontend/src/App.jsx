@@ -1563,12 +1563,13 @@ export default function App() {
 
             {placedOrder && (() => {
               const steps = [
-                { key: "confirmed", label: "Confirmed" },
+                { key: "placed", label: "Placed" },
+                { key: "accepted", label: "Accepted" },
                 { key: "preparing", label: "Preparing" },
                 { key: "out_for_delivery", label: "Out for Delivery" },
                 { key: "delivered", label: "Delivered" },
               ];
-              const normalized = placedOrder.status === "placed" ? "confirmed" : placedOrder.status;
+              const normalized = placedOrder.status === "confirmed" ? "placed" : placedOrder.status;
               const currentIdx = Math.max(0, steps.findIndex((s) => s.key === normalized));
               const isDelivered = normalized === "delivered";
               return (

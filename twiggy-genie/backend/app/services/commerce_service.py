@@ -693,7 +693,7 @@ def place_order(
         .execute()
     )
     order = order_res.data[0]
-    order["status"] = "confirmed"
+    order["status"] = "placed"
     order["payment_method"] = payment_method
     order["wallet_balance"] = wallet_balance
 
@@ -718,11 +718,14 @@ def get_order_status(user: dict, order_id: Optional[str] = None) -> dict:
         return {"error": f"Order '{order_id}' not found." if order_id else "You have no orders yet."}
     order = res.data[0]
 
-    # Time-based order-status simulator: confirmed (0-15s) -> preparing (15-45s) -> out_for_delivery (45-90s) -> delivered (90s+)
+    # Time-based order-status simulator:
+    # placed (0-5s) -> accepted (5-15s) -> preparing (15-45s) -> out_for_delivery (45-90s) -> delivered (90s+)
     created = datetime.fromisoformat(order["created_at"].replace("Z", "+00:00"))
     elapsed_sec = max(0.0, (datetime.now(timezone.utc) - created).total_seconds())
-    if elapsed_sec < 15:
-        db_status, api_status = "placed", "confirmed"
+    if elapsed_sec < 5:
+        db_status, api_status = "placed", "placed"
+    elif elapsed_sec < 15:
+        db_status, api_status = "placed", "accepted"
     elif elapsed_sec < 45:
         db_status, api_status = "preparing", "preparing"
     elif elapsed_sec < 90:
