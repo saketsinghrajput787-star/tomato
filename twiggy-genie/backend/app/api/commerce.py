@@ -1,8 +1,9 @@
 from typing import Literal, Optional
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
 
 from app.core.auth import get_current_user
+from app.core.cache import request_cache_status
 from app.services import commerce_service as svc
 
 router = APIRouter(prefix="/api", tags=["commerce"])
@@ -24,18 +25,42 @@ class PlaceOrderRequest(BaseModel):
 
 
 @router.get("/restaurants")
-def list_restaurants(city: Optional[str] = None, cuisine: Optional[str] = None, user: dict = Depends(get_current_user)):
-    return svc.search_restaurants(city=city or user["city"], cuisine=cuisine, open_only=True)
+def list_restaurants(response: Response, city: Optional[str] = None, cuisine: Optional[str] = None, user: dict = Depends(get_current_user)):
+    reset = request_cache_status.set("")
+    try:
+        data = svc.search_restaurants(city=city or user["city"], cuisine=cuisine, open_only=True)
+        status = request_cache_status.get()
+        if status:
+            response.headers["X-Cache"] = status
+        return data
+    finally:
+        request_cache_status.reset(reset)
 
 
 @router.get("/restaurants/{restaurant_id}/menu")
-def restaurant_menu(restaurant_id: str, max_price: Optional[float] = None, min_spice: Optional[int] = None, user: dict = Depends(get_current_user)):
-    return svc.get_menu(restaurant_id=restaurant_id, user=user, max_price=max_price, min_spice=min_spice)
+def restaurant_menu(response: Response, restaurant_id: str, max_price: Optional[float] = None, min_spice: Optional[int] = None, user: dict = Depends(get_current_user)):
+    reset = request_cache_status.set("")
+    try:
+        data = svc.get_menu(restaurant_id=restaurant_id, user=user, max_price=max_price, min_spice=min_spice)
+        status = request_cache_status.get()
+        if status:
+            response.headers["X-Cache"] = status
+        return data
+    finally:
+        request_cache_status.reset(reset)
 
 
 @router.get("/dishes")
-def find_dishes(query: Optional[str] = None, max_price: Optional[float] = None, min_spice: Optional[int] = None, max_eta: Optional[int] = None, user: dict = Depends(get_current_user)):
-    return svc.search_dishes(user=user, query=query, max_price=max_price, min_spice=min_spice, max_eta=max_eta)
+def find_dishes(response: Response, query: Optional[str] = None, max_price: Optional[float] = None, min_spice: Optional[int] = None, max_eta: Optional[int] = None, user: dict = Depends(get_current_user)):
+    reset = request_cache_status.set("")
+    try:
+        res = svc.search_dishes_with_fallback(user=user, query=query, max_price=max_price, min_spice=min_spice, max_eta=max_eta, limit=15)
+        status = request_cache_status.get()
+        if status:
+            response.headers["X-Cache"] = status
+        return res.get("dishes", [])
+    finally:
+        request_cache_status.reset(reset)
 
 
 @router.get("/cart")

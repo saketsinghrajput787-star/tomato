@@ -2,13 +2,14 @@ import json
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from groq import APIError, AuthenticationError
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from pydantic import BaseModel
 
 from app.agent.graph import build_agent_for_user
 from app.core.auth import get_current_user
+from app.core.cache import request_cache_status
 from app.core.config import settings
 from app.core.db import supabase
 from app.services import commerce_service as svc
@@ -76,7 +77,7 @@ def _extract_dishes_and_match_info(tool_name: str, raw_content: str) -> tuple[li
 
 
 @router.post("/chat")
-def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
+def chat(payload: ChatRequest, response: Response, user: dict = Depends(get_current_user)):
     api_key = (settings.GROQ_API_KEY or "").strip()
     if api_key.lower() in _PLACEHOLDER_GROQ_KEYS:
         raise HTTPException(
@@ -84,6 +85,7 @@ def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
             detail="GROQ_API_KEY is not configured in backend/.env. Set a valid Groq API key and restart the server.",
         )
 
+    cache_reset = request_cache_status.set("")
     try:
         effective_user = dict(user)
         if payload.filters is not None:
@@ -162,6 +164,10 @@ def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
             elif isinstance(msg, AIMessage) and msg.content:
                 final_reply = _stringify_content(msg.content)
 
+        cache_status = request_cache_status.get()
+        if cache_status:
+            response.headers["X-Cache"] = cache_status
+
         return {
             "reply": final_reply,
             "tool_trace": tool_trace,
@@ -169,7 +175,7 @@ def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
             "match_info": match_info,
             "order_preview": order_preview,
             "placed_order": placed_order,
-            "cart": svc.get_cart(user=user),
+            "cart": svc.get_cart(user=effective_user),
         }
     except AuthenticationError as exc:
         logger.exception("Groq authentication failed in /api/chat")
@@ -191,3 +197,5 @@ def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
             status_code=500,
             detail=f"{type(exc).__name__}: {exc}",
         ) from exc
+    finally:
+        request_cache_status.reset(cache_reset)

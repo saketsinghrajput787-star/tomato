@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { isSupabaseConfigured, supabase } from "./lib/supabase";
 import "./App.css";
 
 const DEFAULT_API_BASE =
@@ -118,6 +119,29 @@ function ChevronIcon({ open }) {
   );
 }
 
+function GoogleIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+      />
+    </svg>
+  );
+}
+
 function MicIcon() {
   return (
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -223,6 +247,7 @@ function DishCard({ dish, onAdd, adding, added }) {
 
 export default function App() {
   const [token, setToken] = useState("");
+  const [authUser, setAuthUser] = useState(null);
   const [sessionState, setSessionState] = useState("loading");
   const [sessionError, setSessionError] = useState("");
   const [profile, setProfile] = useState({
@@ -347,13 +372,26 @@ export default function App() {
     };
   }, [orderPreview, orderBusy]);
 
-  async function initSession(customProfile = profile, pendingPrompt = null) {
+  async function initSession(customProfile = profile, pendingPrompt = null, forceGuest = false) {
     abortRef.current?.abort();
-    setSessionState("loading");
     setSessionError("");
     setCartError("");
     setOrderPreview(null);
     setPlacedOrder(null);
+
+    if (!forceGuest && authUser && token) {
+      setMessages([]);
+      setUsedConfirmationIds({});
+      setToolTrace([]);
+      setAddedIds({});
+      setSessionState("ready");
+      if (pendingPrompt) {
+        setTimeout(() => sendChatText(pendingPrompt, token, []), 50);
+      }
+      return;
+    }
+
+    setSessionState("loading");
 
     try {
       const res = await fetch(`${API_BASE}/api/eval/token`, {
@@ -395,9 +433,29 @@ export default function App() {
     }
   }
 
+  async function loadUserCart(accessToken) {
+    try {
+      const res = await fetch(`${API_BASE}/api/cart`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (!res.ok) return;
+      const cartData = await res.json();
+      if (cartData) {
+        setCart(cartData);
+        if (typeof cartData.wallet_balance === "number") {
+          setWalletBalance(cartData.wallet_balance);
+        }
+      }
+    } catch {
+      // Ignore transient cart sync error on initial sign-in
+    }
+  }
+
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+    let authSub = null;
+
+    async function startGuestSession() {
       try {
         const res = await fetch(`${API_BASE}/api/eval/token`, {
           method: "POST",
@@ -416,6 +474,7 @@ export default function App() {
         const data = await res.json();
         if (!data?.token) throw new Error("Server did not return a session token.");
         if (!cancelled) {
+          setAuthUser(null);
           setToken(data.token);
           setSessionState("ready");
         }
@@ -426,9 +485,53 @@ export default function App() {
           setSessionError(err instanceof Error ? err.message : `Could not reach ${API_BASE}.`);
         }
       }
-    })();
+    }
+
+    async function bootstrapAuth() {
+      if (supabase) {
+        const { data } = await supabase.auth.getSession();
+        const session = data?.session;
+        if (session?.access_token && !cancelled) {
+          const u = session.user;
+          setAuthUser({
+            id: u.id,
+            name: u.user_metadata?.full_name || u.user_metadata?.name || u.email || "Signed-in User",
+            avatarUrl: u.user_metadata?.avatar_url || "",
+          });
+          setToken(session.access_token);
+          setSessionState("ready");
+          loadUserCart(session.access_token);
+        } else {
+          await startGuestSession();
+        }
+
+        const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+          if (cancelled) return;
+          if (nextSession?.access_token) {
+            const u = nextSession.user;
+            setAuthUser({
+              id: u.id,
+              name: u.user_metadata?.full_name || u.user_metadata?.name || u.email || "Signed-in User",
+              avatarUrl: u.user_metadata?.avatar_url || "",
+            });
+            setToken(nextSession.access_token);
+            setSessionState("ready");
+            setSessionError("");
+            loadUserCart(nextSession.access_token);
+          } else {
+            startGuestSession();
+          }
+        });
+        authSub = listener?.subscription || null;
+      } else {
+        await startGuestSession();
+      }
+    }
+
+    bootstrapAuth();
     return () => {
       cancelled = true;
+      authSub?.unsubscribe();
       abortRef.current?.abort();
       recognitionRef.current?.abort();
       modalRecRef.current?.abort();
@@ -437,6 +540,32 @@ export default function App() {
       }
     };
   }, []);
+
+  async function handleGoogleSignIn() {
+    if (!supabase) {
+      setSessionError(
+        "Google Auth requires VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in frontend env."
+      );
+      return;
+    }
+    setSessionError("");
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo: window.location.origin },
+    });
+    if (error) {
+      setSessionError(error.message);
+    }
+  }
+
+  async function handleSignOut() {
+    stopSpeaking();
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
+    setAuthUser(null);
+    await initSession(profile, null, true);
+  }
 
   async function sendChatText(rawText, overrideToken = token, baseMessages = messages) {
     const text = rawText.trim();
@@ -975,6 +1104,37 @@ export default function App() {
             <SpeakerIcon muted={!voiceReply} />
             <span>{voiceReply ? "Voice On" : "Voice Off"}</span>
           </button>
+
+          {authUser ? (
+            <div className="user-chip" title={authUser.name}>
+              {authUser.avatarUrl ? (
+                <img className="user-avatar" src={authUser.avatarUrl} alt={authUser.name} />
+              ) : (
+                <span className="user-avatar-fallback" aria-hidden="true">
+                  {authUser.name.charAt(0).toUpperCase()}
+                </span>
+              )}
+              <span className="user-name">{authUser.name}</span>
+              <button type="button" className="btn-signout" onClick={handleSignOut}>
+                Sign Out
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="btn-google-signin"
+              disabled={!isSupabaseConfigured}
+              title={
+                isSupabaseConfigured
+                  ? "Sign in with Google via Supabase Auth"
+                  : "Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to enable Google Sign-In"
+              }
+              onClick={handleGoogleSignIn}
+            >
+              <GoogleIcon />
+              <span>Sign in with Google</span>
+            </button>
+          )}
 
           <button
             type="button"

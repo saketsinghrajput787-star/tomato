@@ -1,18 +1,25 @@
 from datetime import datetime, timedelta, timezone
 import json
+import logging
 import math
 from pathlib import Path
 import threading
 from typing import Literal, Optional
 
+from app.core.cache import catalog_cache, request_cache_status
 from app.core.config import settings
 from app.core.db import supabase
 from app.core.auth import get_or_create_cart_id
 from app.services.guardrails import (
+    normalize_diet,
     validate_item_for_user,
     requires_high_value_reconfirm,
     sanitize_restaurant,
 )
+
+logger = logging.getLogger(__name__)
+RESTAURANT_MENU_CACHE_TTL = 600
+SEARCH_DISHES_CACHE_TTL = 300
 
 DEFAULT_WALLET_BALANCE = 2000.0
 VOICE_PAY_LIMIT = 1000.0
@@ -86,16 +93,36 @@ def estimate_eta_minutes(prep_minutes: int, rest_lat: Optional[float], rest_lng:
 
 
 def search_restaurants(city: str, cuisine: Optional[str] = None, open_only: bool = True) -> list[dict]:
+    cache_key = ("restaurants", (city or "").strip().lower(), (cuisine or "").strip().lower(), bool(open_only))
+    hit, cached = catalog_cache.get(cache_key)
+    if hit:
+        request_cache_status.set("HIT")
+        logger.info("[CACHE HIT] search_restaurants key=%s", cache_key)
+        return cached
+
     q = supabase.table("restaurants").select("*").ilike("city", city)
     if cuisine:
         q = q.ilike("cuisine", f"%{cuisine}%")
     if open_only:
         q = q.eq("is_open", True)
     res = q.order("rating", desc=True).limit(20).execute()
-    return [sanitize_restaurant(r) for r in (res.data or [])]
+    data = [sanitize_restaurant(r) for r in (res.data or [])]
+    catalog_cache.set(cache_key, data, RESTAURANT_MENU_CACHE_TTL)
+    request_cache_status.set("MISS")
+    logger.info("[CACHE MISS] search_restaurants key=%s", cache_key)
+    return data
 
 
 def get_menu(restaurant_id: str, user: dict, max_price: Optional[float] = None, min_spice: Optional[int] = None) -> dict:
+    norm_diet = normalize_diet(user.get("diet"))
+    norm_allergens = tuple(sorted(a.strip().lower() for a in (user.get("allergens") or []) if a and a.strip()))
+    cache_key = ("menu", restaurant_id, norm_diet, norm_allergens, max_price, min_spice)
+    hit, cached = catalog_cache.get(cache_key)
+    if hit:
+        request_cache_status.set("HIT")
+        logger.info("[CACHE HIT] get_menu key=%s", cache_key)
+        return cached
+
     r_res = supabase.table("restaurants").select("*").eq("id", restaurant_id).limit(1).execute()
     if not r_res.data:
         return {"error": f"Restaurant '{restaurant_id}' not found."}
@@ -115,7 +142,7 @@ def get_menu(restaurant_id: str, user: dict, max_price: Optional[float] = None, 
             eta = estimate_eta_minutes(d.get("prep_minutes", 20), restaurant.get("lat"), restaurant.get("lng"), restaurant["city"])
             safe_dishes.append({**d, "eta_minutes": eta})
 
-    return {
+    menu_data = {
         "restaurant": {
             "id": restaurant["id"],
             "name": restaurant["name"],
@@ -128,6 +155,10 @@ def get_menu(restaurant_id: str, user: dict, max_price: Optional[float] = None, 
         },
         "dishes": safe_dishes,
     }
+    catalog_cache.set(cache_key, menu_data, RESTAURANT_MENU_CACHE_TTL)
+    request_cache_status.set("MISS")
+    logger.info("[CACHE MISS] get_menu key=%s", cache_key)
+    return menu_data
 
 
 _QUERY_SYNONYMS = {
@@ -304,9 +335,30 @@ def search_dishes_with_fallback(
     limit: int = 6,
 ) -> dict:
     """Search safe dishes and automatically relax filters while preserving spice intent & excluding desserts."""
+    effective_max_price = max_price if max_price is not None else user.get("budget")
+    norm_city = (user.get("city") or "").strip().lower()
+    norm_diet = normalize_diet(user.get("diet"))
+    norm_allergens = tuple(sorted(a.strip().lower() for a in (user.get("allergens") or []) if a and a.strip()))
+    raw_q_key = (query or "").strip().lower()
+    cache_key = (
+        "search_dishes",
+        norm_city,
+        norm_diet,
+        norm_allergens,
+        raw_q_key,
+        float(effective_max_price) if effective_max_price is not None else None,
+        min_spice,
+        max_eta,
+        limit,
+    )
+    hit, cached = catalog_cache.get(cache_key)
+    if hit:
+        request_cache_status.set("HIT")
+        logger.info("[CACHE HIT] search_dishes key=%s", cache_key)
+        return cached
+
     spicy_intent = _wants_spicy(query, min_spice)
     effective_min_spice = min_spice if min_spice is not None else (3 if spicy_intent else None)
-    effective_max_price = max_price if max_price is not None else user.get("budget")
     norm_query = _normalize_query(query)
 
     exact = search_dishes(
@@ -319,13 +371,17 @@ def search_dishes_with_fallback(
         exclude_desserts=spicy_intent,
     )
     if exact:
-        return {
+        payload = {
             "match_type": "exact",
             "query": norm_query,
             "note": "",
             "available_cities": [],
             "dishes": exact,
         }
+        catalog_cache.set(cache_key, payload, SEARCH_DISHES_CACHE_TTL)
+        request_cache_status.set("MISS")
+        logger.info("[CACHE MISS] search_dishes key=%s", cache_key)
+        return payload
 
     # Fallback 1: keep dish query, relax ETA and soften spice (never drop spice below 2 when spicy requested)
     if norm_query:
@@ -348,13 +404,17 @@ def search_dishes_with_fallback(
                 exclude_desserts=True,
             )
         if relaxed_q:
-            return {
+            payload = {
                 "match_type": "relaxed",
                 "query": norm_query,
                 "note": f"No exact '{norm_query}' match in {user['city']} with all filters. Showing closest safe '{norm_query}' options.",
                 "available_cities": [],
                 "dishes": relaxed_q,
             }
+            catalog_cache.set(cache_key, payload, SEARCH_DISHES_CACHE_TTL)
+            request_cache_status.set("MISS")
+            logger.info("[CACHE MISS] search_dishes key=%s", cache_key)
+            return payload
 
     # Fallback 2: drop query, preserve min_spice (and exclude desserts when spicy requested)
     alternatives = search_dishes(
@@ -404,13 +464,17 @@ def search_dishes_with_fallback(
     else:
         note = f"No exact matches for all filters in {user['city']}. Showing closest safe options."
 
-    return {
+    payload = {
         "match_type": "relaxed",
         "query": norm_query,
         "note": note,
         "available_cities": other_filtered,
         "dishes": alternatives,
     }
+    catalog_cache.set(cache_key, payload, SEARCH_DISHES_CACHE_TTL)
+    request_cache_status.set("MISS")
+    logger.info("[CACHE MISS] search_dishes key=%s", cache_key)
+    return payload
 
 
 def get_cart(user: dict) -> dict:
