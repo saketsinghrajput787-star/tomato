@@ -119,6 +119,46 @@ function ChevronIcon({ open }) {
   );
 }
 
+function GenieLampIcon() {
+  return (
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M5 14h11l4-4c.8-.8 1.5-.2 1.2.8-.6 2-2.2 4.2-4.2 5.2H6.5C4.5 16 3 14.5 3 13c0-1.2 1-2 2-2" />
+      <path d="M8 10c0-2.2 1.8-4 4-4 1.5 0 2.8.8 3.5 2" />
+      <path d="M12 3v1" />
+      <path d="M7 19h10" />
+      <path d="M9 16l-1 3" />
+      <path d="M15 16l1 3" />
+    </svg>
+  );
+}
+
+function ClockIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  );
+}
+
+function WalletIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+      <path d="M16 12h5" />
+    </svg>
+  );
+}
+
+function PinIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10Z" />
+      <circle cx="12" cy="11" r="2.2" />
+    </svg>
+  );
+}
+
 function GoogleIcon() {
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
@@ -1022,30 +1062,76 @@ export default function App() {
   if (!authUser) {
     return (
       <div className="auth-gate">
-        <div className="auth-card">
-          <div className="auth-logo">
-            <FlameIcon />
+        <div className="auth-stack">
+          <div className="auth-card">
+            <div className="auth-logo">
+              <GenieLampIcon />
+            </div>
+            <div className="auth-brand-name">Twiggy Genie</div>
+            <span className="auth-badge">AI Voice Food Assistant</span>
+            <h1 className="auth-title">Welcome to Twiggy Genie</h1>
+            <p className="auth-subtitle">
+              Order food naturally using your voice, preview live, and checkout seamlessly with
+              Twiggy Lite Wallet.
+            </p>
+            {sessionError && <div className="inline-error">{sessionError}</div>}
+            <button
+              type="button"
+              className="btn-google-gate"
+              disabled={!isSupabaseConfigured}
+              title={
+                isSupabaseConfigured
+                  ? "Sign in with Google via Supabase Auth"
+                  : "Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to enable Google Sign-In"
+              }
+              onClick={handleGoogleSignIn}
+            >
+              <GoogleIcon />
+              <span>Sign in with Google</span>
+            </button>
           </div>
-          <h1 className="auth-title">Welcome to Twiggy Genie</h1>
-          <p className="auth-subtitle">
-            AI-powered food ordering with voice checkout &amp; Twiggy Lite Wallet. Sign in to start
-            ordering.
-          </p>
-          {sessionError && <div className="inline-error">{sessionError}</div>}
-          <button
-            type="button"
-            className="btn-google-gate"
-            disabled={!isSupabaseConfigured}
-            title={
-              isSupabaseConfigured
-                ? "Sign in with Google via Supabase Auth"
-                : "Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to enable Google Sign-In"
-            }
-            onClick={handleGoogleSignIn}
-          >
-            <GoogleIcon />
-            <span>Sign in with Google</span>
-          </button>
+
+          <div className="auth-features-grid" aria-label="Key features">
+            <div className="auth-feature-pill">
+              <span className="auth-feature-icon">
+                <MicIcon />
+              </span>
+              <div>
+                <div className="auth-feature-title">Voice Checkout</div>
+                <div className="auth-feature-sub">Say &ldquo;yes, pay&rdquo; to complete order</div>
+              </div>
+            </div>
+
+            <div className="auth-feature-pill">
+              <span className="auth-feature-icon">
+                <ClockIcon />
+              </span>
+              <div>
+                <div className="auth-feature-title">Instant Delivery</div>
+                <div className="auth-feature-sub">30–40 min hot &amp; fresh</div>
+              </div>
+            </div>
+
+            <div className="auth-feature-pill">
+              <span className="auth-feature-icon">
+                <WalletIcon />
+              </span>
+              <div>
+                <div className="auth-feature-title">Twiggy Lite Wallet</div>
+                <div className="auth-feature-sub">One-tap ₹2,000 balance</div>
+              </div>
+            </div>
+
+            <div className="auth-feature-pill">
+              <span className="auth-feature-icon">
+                <PinIcon />
+              </span>
+              <div>
+                <div className="auth-feature-title">Serving Bengaluru&apos;s</div>
+                <div className="auth-feature-sub">best kitchens</div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     );
