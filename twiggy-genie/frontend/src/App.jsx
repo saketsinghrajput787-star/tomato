@@ -248,6 +248,7 @@ function DishCard({ dish, onAdd, adding, added }) {
 export default function App() {
   const [token, setToken] = useState("");
   const [authUser, setAuthUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
   const [sessionState, setSessionState] = useState("loading");
   const [sessionError, setSessionError] = useState("");
   const [profile, setProfile] = useState({
@@ -455,76 +456,60 @@ export default function App() {
     let cancelled = false;
     let authSub = null;
 
-    async function startGuestSession() {
-      try {
-        const res = await fetch(`${API_BASE}/api/eval/token`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            diet: "veg",
-            allergens: ["peanut"],
-            city: "Bengaluru",
-            budget: 400,
-          }),
-        });
-        if (!res.ok) {
-          const detail = await extractError(res);
-          throw new Error(`HTTP ${res.status}: ${detail}`);
-        }
-        const data = await res.json();
-        if (!data?.token) throw new Error("Server did not return a session token.");
-        if (!cancelled) {
-          setAuthUser(null);
-          setToken(data.token);
-          setSessionState("ready");
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setToken("");
-          setSessionState("error");
-          setSessionError(err instanceof Error ? err.message : `Could not reach ${API_BASE}.`);
-        }
-      }
-    }
-
     async function bootstrapAuth() {
-      if (supabase) {
-        const { data } = await supabase.auth.getSession();
-        const session = data?.session;
-        if (session?.access_token && !cancelled) {
-          const u = session.user;
-          setAuthUser({
-            id: u.id,
-            name: u.user_metadata?.full_name || u.user_metadata?.name || u.email || "Signed-in User",
-            avatarUrl: u.user_metadata?.avatar_url || "",
-          });
-          setToken(session.access_token);
-          setSessionState("ready");
-          loadUserCart(session.access_token);
-        } else {
-          await startGuestSession();
-        }
-
-        const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-          if (cancelled) return;
-          if (nextSession?.access_token) {
-            const u = nextSession.user;
+      try {
+        if (supabase) {
+          const { data } = await supabase.auth.getSession();
+          const session = data?.session;
+          if (session?.access_token && !cancelled) {
+            const u = session.user;
             setAuthUser({
               id: u.id,
               name: u.user_metadata?.full_name || u.user_metadata?.name || u.email || "Signed-in User",
               avatarUrl: u.user_metadata?.avatar_url || "",
             });
-            setToken(nextSession.access_token);
+            setToken(session.access_token);
             setSessionState("ready");
-            setSessionError("");
-            loadUserCart(nextSession.access_token);
-          } else {
-            startGuestSession();
+            loadUserCart(session.access_token);
           }
-        });
-        authSub = listener?.subscription || null;
-      } else {
-        await startGuestSession();
+
+          const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+            if (cancelled) return;
+            if (nextSession?.access_token) {
+              const u = nextSession.user;
+              setAuthUser({
+                id: u.id,
+                name: u.user_metadata?.full_name || u.user_metadata?.name || u.email || "Signed-in User",
+                avatarUrl: u.user_metadata?.avatar_url || "",
+              });
+              setToken(nextSession.access_token);
+              setSessionState("ready");
+              setSessionError("");
+              setAuthLoading(false);
+              loadUserCart(nextSession.access_token);
+            } else {
+              setAuthUser(null);
+              setToken("");
+              setMessages([]);
+              setCart({ items: [], total_amount: 0, wallet_balance: 2000 });
+              setWalletBalance(2000);
+              setPlacedOrder(null);
+              setOrderPreview(null);
+              setToolTrace([]);
+              setUsedConfirmationIds({});
+              setAuthLoading(false);
+            }
+          });
+          authSub = listener?.subscription || null;
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setSessionError(err instanceof Error ? err.message : "Failed to check authentication session.");
+        }
+      } finally {
+        if (!cancelled) {
+          setAuthLoading(false);
+        }
       }
     }
 
@@ -560,11 +545,19 @@ export default function App() {
 
   async function handleSignOut() {
     stopSpeaking();
+    abortRef.current?.abort();
     if (supabase) {
       await supabase.auth.signOut();
     }
     setAuthUser(null);
-    await initSession(profile, null, true);
+    setToken("");
+    setMessages([]);
+    setCart({ items: [], total_amount: 0, wallet_balance: 2000 });
+    setWalletBalance(2000);
+    setPlacedOrder(null);
+    setOrderPreview(null);
+    setToolTrace([]);
+    setUsedConfirmationIds({});
   }
 
   async function sendChatText(rawText, overrideToken = token, baseMessages = messages) {
@@ -1014,6 +1007,49 @@ export default function App() {
 
   const cartItemCount = cart.items.reduce((sum, item) => sum + (item.quantity || 0), 0);
   const quickPrompts = getQuickPrompts(profile.city);
+
+  if (authLoading) {
+    return (
+      <div className="auth-gate">
+        <div className="auth-loading" role="status">
+          <span className="spinner" style={{ width: 24, height: 24 }} />
+          <span>Loading Twiggy Genie…</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!authUser) {
+    return (
+      <div className="auth-gate">
+        <div className="auth-card">
+          <div className="auth-logo">
+            <FlameIcon />
+          </div>
+          <h1 className="auth-title">Welcome to Twiggy Genie</h1>
+          <p className="auth-subtitle">
+            AI-powered food ordering with voice checkout &amp; Twiggy Lite Wallet. Sign in to start
+            ordering.
+          </p>
+          {sessionError && <div className="inline-error">{sessionError}</div>}
+          <button
+            type="button"
+            className="btn-google-gate"
+            disabled={!isSupabaseConfigured}
+            title={
+              isSupabaseConfigured
+                ? "Sign in with Google via Supabase Auth"
+                : "Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to enable Google Sign-In"
+            }
+            onClick={handleGoogleSignIn}
+          >
+            <GoogleIcon />
+            <span>Sign in with Google</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="app-shell">
