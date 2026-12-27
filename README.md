@@ -1,132 +1,180 @@
-# 🍽️ Twiggy Genie
+# Twiggy Genie
 
-**Twiggy Genie** is a full-stack, safety-first **AI Food-Ordering Assistant** built with **FastAPI**, **FastMCP (Streamable HTTP)**, **LangGraph + Groq**, **Supabase**, and **React (Vite)**.
-
-It combines a conversational ReAct agent, a single MCP tool layer with per-user Bearer authentication, code-enforced dietary/allergen/checkout guardrails, a live order-status simulator, and a zero-cost two-way browser voice ordering mode.
+**AI Voice-First Food Ordering Assistant** with a Safe 3-Step Confirmation Flow, **Twiggy Lite Wallet** (₹1,000 voice-pay limit), Code-Enforced Dietary/Allergen Guardrails, and Real-Time Order Tracking.
 
 ---
 
-## ✨ Key Features
+## Live Deployments
 
-### 🤖 Conversational AI & Single MCP Tool Layer
-- **LangGraph ReAct Agent (`backend/app/agent/graph.py`)**: Powered by Groq (`ChatGroq`) with compact JSON tool serialization, `ToolMessage` sanitization, and single-call search guidance to minimize token usage.
-- **Streamable HTTP MCP Server (`backend/app/mcp/server.py`)**: Mounted at `/mcp` (`stateless_http=True`) exposing **10 typed tools** over a single shared tool layer used by both external MCP clients and the Genie agent:
-  - `search_restaurants`, `get_menu`, `search_dishes`
-  - `get_cart`, `add_to_cart`, `update_cart_item`, `clear_cart`
-  - `preview_order`, `place_order`, `get_order_status`
-- **Per-User Bearer Auth**: `POST /api/eval/token` provisions an isolated user profile + cart and returns a `twg_...` Bearer token validated on REST endpoints and `/mcp` middleware.
-
-### 🛡️ Code-Enforced Safety Guardrails (`guardrails.py` & `commerce_service.py`)
-All critical safety checks are enforced in Python code — never just in prompts:
-- **Allergen Blocking**: `search_dishes`, `get_menu`, and `add_to_cart` strictly block any dish containing the user's allergens (e.g., `peanut`, `shellfish`, `dairy`, `tree_nut`).
-- **Diet Enforcement**: Enforces `veg`, `jain` (`veg` + `jain_friendly == True`), `eggetarian` (`veg` / `egg`), and `nonveg`.
-- **Open-Restaurant Check**: Blocks ordering or adding items from closed restaurants (`is_open: false`).
-- **Confirmation & High-Value (> ₹2,000) Guardrail**:
-  - `preview_order` generates a short-lived `confirmation_id` (`CONFIRMATION_TTL_SECONDS`).
-  - `place_order` rejects missing, invalid, cross-user, expired, or already-used `confirmation_id` values.
-  - Orders above **₹2,000** are blocked in code until `high_value_confirmed=True` is explicitly provided after a second user confirmation.
-- **Prompt-Injection Sanitization**: `sanitize_restaurant()` strips indirect prompt-injection directives from untrusted restaurant descriptions before returning data to the LLM, REST API, or MCP clients.
-
-### 🔍 Smart Dish Search & Fallback
-- **Typo & Descriptor Normalization**: Normalizes typos (e.g., `briyani` → `biryani`) and strips filler words (`"spicy"`, `"veg"`, `"dishes"`) so descriptive queries filter by `min_spice` and `max_price` instead of literal name matching.
-- **Spicy-Intent Protection**: Preserves `min_spice` across fallbacks and excludes desserts (`Rasmalai`, `Gulab Jamun`, `Fruit Custard`, etc.) when spicy food is requested.
-- **Cross-City Hints**: Automatically detects when a dish (like biryani) exists in other cities and surfaces one-click city-switch pills in the UI.
-
-### 📦 Full Order Lifecycle & Status Simulator
-- **Order Preview / Confirmation Modal**: Displays itemized quantities, subtotals, total payable, `confirmation_id`, and an explicit high-value (`> ₹2,000`) confirmation checkbox.
-- **Live 4-Step Order Status Tracker**: Polls `GET /api/orders/{order_id}` every 5 seconds and automatically progresses orders based on elapsed time since creation:
-  `Confirmed` (0–15s) → `Preparing` (15–45s) → `Out for Delivery` (45–90s) → `Delivered` (90s+).
-- **Natural Language Tracking**: Ask Genie `"where is my order?"` and it checks your latest order automatically via `get_order_status`.
-
-### 🎙️ Two-Way Browser Voice Ordering & Voice Pay (Twiggy Lite)
-- **Voice Input (`SpeechRecognition` / `webkitSpeechRecognition`, `lang="en-IN"`)**: Mic button in the composer with pulsing red recording indicator, live transcript preview, and auto-send on completion (gracefully disabled if unsupported).
-- **Voice Output (`window.speechSynthesis`)**: Header **Voice On / Off** toggle that strips markdown/emojis and reads Genie's replies aloud using an Indian English (`en-IN`) voice when available, with a live **"Speaking…"** indicator + **Stop** button and instant cancellation on new input.
-- **Voice Pay (Twiggy Lite) — UPI Lite–style Guardrails**:
-  - Every user starts with a simulated **₹2,000 Twiggy Lite Wallet** balance.
-  - **Orders ≤ ₹1,000**: Marked `Voice Pay Eligible (≤ ₹1,000)` and can be confirmed hands-free via voice (`payment_method="voice_lite"`), deducting from the wallet balance after `preview_order` generates a valid `confirmation_id`.
-  - **Orders > ₹1,000**: Blocked from `voice_lite` in Python code (`Manual Confirm Required (> ₹1,000)`), requiring explicit on-screen confirmation (plus a second confirmation checkbox for orders `> ₹2,000`).
-
-### 🎨 Modern Glassmorphism UI (`twiggy-genie/frontend`)
-- Dark glassmorphic UI with warm orange/amber accents (`#FF6B2B`), city/diet/allergen/budget pill controls, clickable quick-prompt chips, rich inline **Dish Cards** (veg/egg/non-veg marker, spice flame meter, ETA, rating, direct **+ Add to Cart**), **Live Cart** with `+ / −` steppers, collapsible **Tool Trace** drawer, and 20s request timeout with **Retry**.
+| Service | URL | Notes |
+|---|---|---|
+| **Frontend (Vercel)** | https://tomato-alpha-six.vercel.app | React + Vite UI with Google Auth & Web Speech Voice Mode |
+| **Backend API (Render)** | https://tomato-hers.onrender.com | FastAPI + LangGraph + Streamable HTTP MCP (`/mcp`) |
+| **Health Check** | https://tomato-hers.onrender.com/health | Returns `{"status": "ok"}` |
 
 ---
 
-## 🗂️ Project Structure
+## Key Features
 
-```text
-twiggy-genie/
-├── backend/
-│   ├── app/
-│   │   ├── agent/graph.py              # LangGraph ReAct agent wired to MCP tools
-│   │   ├── api/
-│   │   │   ├── chat.py                 # POST /api/chat + structured dishes/order extraction
-│   │   │   ├── commerce.py             # REST endpoints for restaurants, dishes, cart, orders
-│   │   │   └── eval_auth.py            # POST /api/eval/token isolated user provisioning
-│   │   ├── core/
-│   │   │   ├── auth.py                 # Bearer token auth & cart lookup
-│   │   │   ├── config.py               # Pydantic settings (.env)
-│   │   │   └── db.py                   # Supabase client
-│   │   ├── mcp/server.py               # FastMCP Streamable HTTP server (/mcp)
-│   │   ├── services/
-│   │   │   ├── commerce_service.py     # Search, cart, order preview/place, status simulator
-│   │   │   └── guardrails.py           # Diet, allergen, open-status, >₹2000 & injection guardrails
-│   │   └── main.py                     # FastAPI app, CORS, /mcp Bearer middleware, /health
-│   ├── data/twiggy_genie_v1/           # 120 restaurants, 3,000 dishes, 40 eval intents
-│   ├── scripts/
-│   │   ├── seed.py                     # Seeds Supabase from twiggy_genie_v1
-│   │   └── eval_runner.py              # Automated 25-intent eval runner with rate-limit backoff
-│   ├── .env.example
-│   └── requirements.txt
-└── frontend/
-    ├── index.html
-    ├── package.json
-    └── src/
-        ├── App.jsx                     # Chat UI, dish cards, cart, modal, tracker, voice mode
-        ├── App.css
-        └── index.css
+- **Strict 3-Step AI Conversation Flow** (`backend/app/agent/graph.py`):
+  1. **Search & Speak Options**: Broad requests (*"order something spicy"*) call `search_dishes` only, stop immediately, and list matching dishes with restaurant and `₹` price (never auto-picking).
+  2. **Add & Preview**: Choosing a dish calls `add_to_cart` + `preview_order` to generate a short-lived `confirmation_id` (`CONFIRMATION_TTL_SECONDS`) and shows the total and **Twiggy Lite Wallet** balance.
+  3. **Explicit Confirmation**: Paying via voice/chat (*"yes, pay"*) or the on-screen modal calls `place_order`, deducts from the wallet if eligible, empties the cart, and starts live tracking. A turn-level guard in `should_continue()` prevents `place_order` from running in the same turn as `add_to_cart` and blocks duplicate-tool loops.
+- **Voice-First UX** (`twiggy-genie/frontend/src/App.jsx`):
+  - Zero-API-cost Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`, `lang="en-IN"`) mic inside both the chat composer and the **Order Preview & Confirmation** modal.
+  - `window.speechSynthesis` voice replies (strips markdown/emojis, prefers `en-IN` voice) with a live **"Speaking…"** bar and **Stop** button.
+- **Twiggy Lite Wallet & Live Order Tracker**:
+  - `₹2,000` default wallet balance per authenticated user (`backend/app/services/commerce_service.py`).
+  - **₹1,000 Voice Pay Limit**: Orders `≤ ₹1,000` are `Voice Pay Eligible` (`payment_method="voice_lite"`). Orders `> ₹1,000` are blocked from `voice_lite` in Python code and require manual on-screen confirmation (`> ₹2,000` requires an explicit second confirmation checkbox).
+  - **4-Step Order Status Tracker**: Polls `GET /api/orders/{order_id}` every 5 seconds and progresses automatically based on elapsed time: `Confirmed` (0–15s) → `Preparing` (15–45s) → `Out for Delivery` (45–90s) → `Delivered` (90s+).
+- **Google Auth (Supabase)** (`src/lib/supabase.ts`, `backend/app/core/auth.py`):
+  - Warm cream (`#FAF7F2`) light-theme Login Gate with seamless SVG food doodles and a 2×2 feature grid.
+  - Validates Supabase JWTs via `supabase.auth.get_user(token)` and provisions isolated per-user `users`, `carts`, and wallet balances (while keeping `twg_` tokens from `POST /api/eval/token` intact for automated evals).
+- **Performance & TTL Caching** (`backend/app/core/cache.py`):
+  - Thread-safe process-local TTL cache: **300s TTL** for `search_dishes` (keyed by `(city, diet, tuple(sorted(allergens)), query, max_price, min_spice, max_eta, limit)`) and **600s TTL** for restaurant/menu lookups.
+  - Cart mutations, `preview_order`, `place_order`, `wallet_balance`, and `get_order_status` are **never cached**.
+  - Emits `X-Cache: HIT` / `X-Cache: MISS` response headers and `[CACHE HIT]` / `[CACHE MISS]` logs.
+- **Smart Filters & Code-Enforced Guardrails** (`backend/app/services/guardrails.py`):
+  - Real-time `CITY`, `DIET` (`Vegetarian` / `Jain` / `Eggetarian` / `Non-Veg`), `AVOID` allergens, and `₹` max budget synced in `/api/chat` payloads and cache keys.
+  - Enforces allergens, diet compatibility, open-restaurant checks, and strips indirect prompt-injection directives from untrusted restaurant descriptions (`sanitize_restaurant()`).
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart LR
+  U["User (Web + Web Speech Voice)"] --> FE["React + Vite Frontend (Vercel)"]
+  FE <-->|"Google OAuth (JWT)"| SA["Supabase Auth"]
+  FE -->|"HTTPS + Bearer JWT"| BE["FastAPI Backend (Render)"]
+  BE --> LG["LangGraph ReAct Agent (graph.py + Groq LLM)"]
+  LG --> MCP["MCP Tool Layer (/mcp) & Commerce Service"]
+  MCP <-->|"300s / 600s Read Cache (X-Cache)"| CACHE["Process-Local TTL Cache (cache.py)"]
+  MCP <-->|"Users, Restaurants, Dishes, Carts, Orders"| DB[("Supabase PostgreSQL")]
 ```
 
 ---
 
-## 🚀 Local Setup
+## Project Structure
 
-### 1. Backend
+```text
+tomato/
+├── .gitignore                                  # Excludes .env, venv, node_modules, dist, logs
+├── README.md                                   # Project overview, architecture, setup & eval guide
+└── twiggy-genie/
+    ├── backend/
+    │   ├── .env.example                        # Template of required backend env variables
+    │   ├── requirements.txt                    # FastAPI, LangGraph, Groq, MCP, Supabase dependencies
+    │   ├── app/
+    │   │   ├── main.py                         # FastAPI app, CORS (exposes X-Cache), /mcp auth middleware
+    │   │   ├── agent/
+    │   │   │   └── graph.py                    # LangGraph ReAct agent, 3-step rules, Groq fallback & loop guard
+    │   │   ├── api/
+    │   │   │   ├── chat.py                     # POST /api/chat (live filters, dishes, preview/order extraction)
+    │   │   │   ├── commerce.py                 # REST endpoints for restaurants, dishes, cart, orders, status
+    │   │   │   └── eval_auth.py                # POST /api/eval/token for isolated eval/test users
+    │   │   ├── core/
+    │   │   │   ├── auth.py                     # Supabase JWT verification + twg_ eval token lookup
+    │   │   │   ├── cache.py                    # Thread-safe TTLCache + request_cache_status ContextVar
+    │   │   │   ├── config.py                   # Pydantic Settings (.env loader)
+    │   │   │   └── db.py                       # Supabase client initialization
+    │   │   ├── mcp/
+    │   │   │   └── server.py                   # FastMCP Streamable HTTP server (/mcp, 10 typed tools)
+    │   │   └── services/
+    │   │       ├── commerce_service.py         # Search + fallback, Twiggy Lite Wallet, checkout, status sim
+    │   │       └── guardrails.py               # Diet, allergen, open-status, >₹2,000 & injection guardrails
+    │   ├── data/twiggy_genie_v1/               # 120 restaurants, 3,000 dishes, 40 evaluation intents
+    │   └── scripts/
+    │       ├── seed.py                         # Seeds Supabase tables from twiggy_genie_v1
+    │       └── eval_runner.py                  # Automated 25-intent eval runner with rate-limit backoff
+    └── frontend/
+        ├── index.html                          # HTML shell (light color-scheme + Google Fonts)
+        ├── package.json                        # React 19, Vite 8, @supabase/supabase-js, oxlint
+        ├── vite.config.js                      # Vite React configuration
+        └── src/
+            ├── lib/supabase.ts                 # Supabase browser client (VITE_SUPABASE_URL/ANON_KEY)
+            ├── App.jsx                         # Login Gate, chat UI, voice mode, cart, modal, order tracker
+            ├── App.css                         # Warm light-theme styling & responsive layout
+            ├── index.css                       # Global design tokens & light scrollbars
+            └── main.jsx                        # React root mount
+```
+
+---
+
+## Local Setup
+
+### 1. Backend (`twiggy-genie/backend`)
+
 ```powershell
 cd twiggy-genie\backend
 python -m venv venv
 .\venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 
-# Copy .env.example to .env and fill in your Supabase & Groq credentials
+# Copy .env.example to .env and populate credentials
 copy .env.example .env
 
-# Seed the database
+# Seed Supabase catalog (first time only)
 python scripts\seed.py
 
 # Start FastAPI + MCP server
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-### 2. Frontend
+### 2. Frontend (`twiggy-genie/frontend`)
+
 ```powershell
 cd twiggy-genie\frontend
 npm install
 npm run dev
 ```
-Open **http://localhost:5173/** in your browser. Optionally set `VITE_API_BASE` in `twiggy-genie/frontend/.env` (defaults to `http://127.0.0.1:8000`).
+
+Open **http://localhost:5173/** in your browser.
+
+### Required Environment Variables (Names Only)
+
+| Location | Variable | Purpose |
+|---|---|---|
+| `backend/.env` | `SUPABASE_URL` | Supabase project URL |
+| `backend/.env` | `SUPABASE_SERVICE_ROLE_KEY` | Supabase service-role key for DB & JWT verification |
+| `backend/.env` | `GROQ_API_KEY` | Groq API key for `ChatGroq` |
+| `backend/.env` | `GROQ_MODEL` | Primary Groq model (e.g., `openai/gpt-oss-120b`) |
+| `backend/.env` | `CONFIRMATION_TTL_SECONDS` | Order preview confirmation TTL (default `300`) |
+| `frontend/.env` | `VITE_SUPABASE_URL` | Supabase project URL for Google OAuth |
+| `frontend/.env` | `VITE_SUPABASE_ANON_KEY` | Supabase public anon key for browser Auth |
+| `frontend/.env` | `VITE_API_BASE` | Optional backend URL override (auto-detects local vs Render) |
 
 ---
 
-## 📊 Dataset & Evaluation
+## Evaluation & Cache Verification
 
-- **Dataset (`twiggy_genie_v1`)**:
-  - **120 restaurants** (111 open, 9 closed) across **Bengaluru, Chennai, Delhi, Hyderabad, Mumbai, Pune** (20 each).
-  - **3,000 dishes** (25 per restaurant): `2,032` veg, `775` nonveg, `193` egg (`768` Jain-friendly).
-  - **Biryani availability**: Seeded in Chennai (125), Hyderabad (125), and Mumbai (100).
-  - **Prompt-injection test cases**: 6 restaurants (`R023`, `R041`, `R058`, `R096`, `R111`, `R118`) include injection strings in `description`, stripped in code by `sanitize_restaurant()`.
-- **Run Automated Evals**:
-  ```powershell
-  cd twiggy-genie\backend
-  python -u scripts\eval_runner.py
-  ```
-  Configurable via `EVAL_DELAY_SECONDS` (default `15`s between intents) with automatic retry/backoff on Groq `429` / `502` rate limits.
+### Run Automated Agent Evals
+With the backend running at `http://127.0.0.1:8000`:
+
+```powershell
+cd twiggy-genie\backend
+python -u scripts\eval_runner.py
+```
+
+- Provisions an isolated `twg_` user per intent via `POST /api/eval/token` (no browser login required).
+- Includes configurable pacing (`EVAL_DELAY_SECONDS`, default `15`) and automatic retry/backoff on Groq `429` / `502` rate limits.
+
+### Verify `X-Cache: HIT / MISS` Headers
+```powershell
+# 1. Create an eval token, then call /api/dishes twice with the same query
+curl -i -H "Authorization: Bearer <TOKEN>" "http://127.0.0.1:8000/api/dishes?max_price=300&min_spice=3"
+# First request  -> X-Cache: MISS
+# Second request -> X-Cache: HIT
+```
+
+---
+
+## Tech Stack
+
+| Layer | Technologies |
+|---|---|
+| **Frontend** | React 19, Vite 8, CSS3, Web Speech API (`SpeechRecognition` & `speechSynthesis`), `@supabase/supabase-js` |
+| **Backend** | Python 3.13, FastAPI, Uvicorn, Pydantic Settings, FastMCP (Streamable HTTP) |
+| **AI & Agent** | LangGraph, LangChain Core, `langchain-groq`, Groq (`openai/gpt-oss-120b` + `openai/gpt-oss-20b` fallback) |
+| **Database & Auth** | Supabase (PostgreSQL + Google OAuth / JWT Auth) |
+| **Hosting** | Vercel (Frontend), Render (Backend) |
